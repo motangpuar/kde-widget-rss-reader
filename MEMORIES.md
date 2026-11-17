@@ -262,6 +262,15 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
   +3 h jump and the resume refresh) and a `test-bootstrap.sh` runtime-wipe case; 58 tests green.
   Lesson: `test-bootstrap.sh` now rebuilds the zipapp when sources are newer — it had been
   testing a stale artifact and hid the lock change.
+- 2026-11-17 windowed mode + harness lessons: "Open in a window" runs
+  `setsid plasmawindowed io.github.infidel.newscurator` from the applet and detects the result with
+  `pgrep -f '^plasmawindowed io\.github\.infidel\.newscurator$'` (anchored, so the wrapper shell
+  does not match). Live validation: panel logged `newscurator windowed: true` 1 s after launch,
+  `false` after `pkill`, daemon pid unchanged in both cases (the `startedHere` guard works).
+  A dummy `io.github.infidel.dummylist` package driving `ArticleList.openSources()` on a timer
+  proved the menu fix: 12 cycles log **1** `Menu.qml` line (first build, submenu creation) instead
+  of one per open; removing folders gives 0. Menu ids declared inside `fullRepresentation` are not
+  visible to a root-level `Timer`, so the harness timer must live in the representation.
 - 2026-11-17 **1.10.0 released** (`v1.10.0` = `94e514e`). CI 47 s, Release 64 s, both green.
   First release whose body comes from `CHANGELOG.md` through `scripts/release-notes.sh` (55 lines,
   Added/Changed/Fixed/Removed) instead of `--generate-notes`. Assets:

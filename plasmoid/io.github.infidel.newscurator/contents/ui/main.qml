@@ -306,6 +306,36 @@ PlasmoidItem {
         notifyDataSource.connectSource("xdg-open " + shellQuote(target))
     }
 
+    // ------------------------------------------------------- windowed mode
+    // "Open in a window" runs a second instance of this applet through plasmawindowed, which KWin
+    // treats as a normal toplevel: movable, resizable, tileable. The panel instance stays alive and
+    // reports the window in the strip. Detection uses the process, so a crash or a killed window
+    // clears the state without any handshake.
+    readonly property string windowedPattern: "^plasmawindowed io\\.github\\.infidel\\.newscurator$"
+    property bool windowedActive: false
+
+    function openWindowed() {
+        if (windowedActive) {
+            showNotice(i18n("Already open in a window"))
+            return
+        }
+        windowDataSource.connectSource("setsid plasmawindowed io.github.infidel.newscurator "
+                                       + ">/dev/null 2>&1 &")
+        showNotice(i18n("Opening in a window…"))
+        windowedPoll.restart()
+        windowedCheck.restart()
+    }
+
+    function closeWindowed() {
+        windowDataSource.connectSource("pkill -f " + shellQuote(windowedPattern))
+        showNotice(i18n("Closing the window"))
+        windowedCheck.restart()
+    }
+
+    function checkWindowed() {
+        windowDataSource.connectSource("pgrep -f " + shellQuote(windowedPattern) + " | wc -l")
+    }
+
     // ------------------------------------------------------------ icons
     function refreshIcons() {
         if (!backendUp)
@@ -439,6 +469,51 @@ PlasmoidItem {
         connectedSources: []
         onNewData: (sourceName, data) => {
             notifyDataSource.disconnectSource(sourceName)
+        }
+    }
+
+    // Carries the plasmawindowed commands and the process probe. One source per call, disconnected
+    // when the command finishes.
+    P5Support.DataSource {
+        id: windowDataSource
+        engine: "executable"
+        connectedSources: []
+        onNewData: (sourceName, data) => {
+            var out = String((data && data["stdout"]) || "").trim()
+            if (sourceName.indexOf("pgrep") === 0) {
+                var active = out.length > 0 && out !== "0"
+                if (active !== root.windowedActive) {
+                    root.windowedActive = active
+                    console.info("newscurator windowed:", active)
+                }
+            }
+            windowDataSource.disconnectSource(sourceName)
+        }
+    }
+
+    Timer {
+        id: windowedPoll
+        interval: 5000
+        repeat: true
+        running: false
+        onTriggered: root.checkWindowed()
+    }
+
+    Timer {
+        id: windowedCheck
+        interval: 1500
+        repeat: false
+        onTriggered: root.checkWindowed()
+    }
+
+    Timer {
+        id: windowedIdlePoll
+        interval: 15000
+        repeat: true
+        running: true
+        onTriggered: {
+            if (!root.windowedActive)
+                root.checkWindowed()
         }
     }
 
@@ -1008,6 +1083,7 @@ PlasmoidItem {
                 backendUp: root.backendUp
                 backendEverUp: root.backendEverUp
                 backendStopped: root.backendStoppedByUser
+                windowedActive: root.windowedActive
                 updateVersion: root.updateVersion
                 statusMessage: root.statusMessage
                 selectionTitle: root.selectedTitle()
@@ -1038,6 +1114,8 @@ PlasmoidItem {
                 onRestartRequested: root.backendAction("restart")
                 onUpdateRequested: root.showUpdate()
                 onUpdateSkipRequested: root.skipUpdate()
+                onWindowedRequested: root.openWindowed()
+                onWindowedCloseRequested: root.closeWindowed()
             }
 
             ReaderView {

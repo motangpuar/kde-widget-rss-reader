@@ -23,6 +23,8 @@ Item {
     // used to look like a hang, and it is the one worth a restart button.
     property bool backendEverUp: false
     property bool backendStopped: false
+    // A plasmawindowed instance of this applet is running: the panel copy only supervises.
+    property bool windowedActive: false
     // Set by the update check in main.qml; empty means "nothing to say".
     property string updateVersion: ""
     property string statusMessage: ""
@@ -269,6 +271,8 @@ Item {
     signal sourceSelected(string kind, string value)
     signal loadMoreRequested()
     signal restartRequested()
+    signal windowedRequested()
+    signal windowedCloseRequested()
     signal updateRequested()
     signal updateSkipRequested()
 
@@ -415,6 +419,16 @@ Item {
                     PlasmaComponents3.ToolTip { text: i18n("Add feed") }
                 }
                 PlasmaComponents3.ToolButton {
+                    icon.name: "window-new"
+                    display: AbstractButton.IconOnly
+                    implicitHeight: parent.height
+                    onClicked: listRoot.windowedRequested()
+                    PlasmaComponents3.ToolTip {
+                        text: listRoot.windowedActive ? i18n("Running in a window")
+                                                      : i18n("Open in a window")
+                    }
+                }
+                PlasmaComponents3.ToolButton {
                     icon.name: "settings-configure"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
@@ -452,7 +466,8 @@ Item {
             id: statusStrip
             readonly property bool backendProblem: !listRoot.backendUp
             readonly property bool hasUpdate: listRoot.updateVersion.length > 0
-            visible: backendProblem || hasUpdate
+            readonly property bool windowed: listRoot.windowedActive
+            visible: backendProblem || hasUpdate || windowed
             Layout.fillWidth: true
             implicitHeight: visible
                             ? stripLayout.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
@@ -470,7 +485,8 @@ Item {
                 spacing: Kirigami.Units.smallSpacing
 
                 Kirigami.Icon {
-                    source: statusStrip.backendProblem ? "process-stop" : "cloud-download"
+                    source: statusStrip.backendProblem ? "process-stop"
+                          : statusStrip.windowed ? "window-new" : "cloud-download"
                     implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
                     implicitHeight: implicitWidth
                 }
@@ -481,6 +497,10 @@ Item {
                     color: Kirigami.Theme.textColor
                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
                     text: {
+                        if (statusStrip.windowed && !statusStrip.backendProblem) {
+                            return i18n("Running in a window. This panel copy only supervises "
+                                        + "the backend.")
+                        }
                         if (statusStrip.backendProblem) {
                             if (listRoot.backendStopped)
                                 return i18n("Backend stopped — the widget starts it again on reload.")
@@ -504,6 +524,16 @@ Item {
                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
                     onClicked: listRoot.restartRequested()
                     PlasmaComponents3.ToolTip { text: i18n("Restart the feed backend now") }
+                }
+
+                PlasmaComponents3.ToolButton {
+                    visible: statusStrip.windowed && !statusStrip.backendProblem
+                    icon.name: "window-close"
+                    text: i18n("Close window")
+                    display: AbstractButton.TextBesideIcon
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                    onClicked: listRoot.windowedCloseRequested()
+                    PlasmaComponents3.ToolTip { text: i18n("Close the windowed instance") }
                 }
 
                 PlasmaComponents3.ToolButton {
