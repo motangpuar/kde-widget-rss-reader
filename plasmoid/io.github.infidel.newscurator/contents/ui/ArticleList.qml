@@ -559,6 +559,7 @@ Item {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !listRoot.windowedActive
 
             ListView {
                 id: itemView
@@ -763,12 +764,14 @@ Item {
             ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width * 0.8
-                visible: listRoot.items.length === 0 && !listRoot.loading
+                visible: listRoot.windowedActive
+                         || (listRoot.items.length === 0 && !listRoot.loading)
                 spacing: Kirigami.Units.smallSpacing
 
                 Kirigami.Icon {
                     Layout.alignment: Qt.AlignHCenter
-                    source: listRoot.backendUp ? "mail-unread" : "network-disconnect"
+                    source: !listRoot.backendUp ? "network-disconnect"
+                          : listRoot.windowedActive ? "window-new" : "mail-unread"
                     implicitWidth: Kirigami.Units.iconSizes.huge
                     implicitHeight: Kirigami.Units.iconSizes.huge
                     opacity: 0.4
@@ -782,9 +785,12 @@ Item {
                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
                     text: !listRoot.backendUp
                           ? (listRoot.statusMessage || i18n("Waiting for the news backend…"))
+                          : listRoot.windowedActive
+                            ? i18n("This widget is running in a window. The panel copy keeps the "
+                                   + "backend alive; close the window to read here again.")
                           : listRoot.searchText ? i18n("No matches for “%1”.", listRoot.searchText)
                           : listRoot.view === "starred" ? i18n("Nothing starred yet.")
-                          : listRoot.view === "all" ? i18n("No articles yet — press refresh.")
+                          : listRoot.view === "all" ? i18n("No articles yet. Press refresh.")
                           : i18n("You are all caught up.")
                 }
             }
@@ -793,7 +799,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Kirigami.Units.smallSpacing
-                visible: listRoot.loading && listRoot.items.length > 0
+                visible: listRoot.loading && listRoot.items.length > 0 && !listRoot.windowedActive
                 running: visible
                 implicitWidth: Kirigami.Units.iconSizes.smallMedium
                 implicitHeight: implicitWidth

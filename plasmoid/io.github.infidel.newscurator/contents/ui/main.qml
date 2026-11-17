@@ -322,7 +322,6 @@ PlasmoidItem {
         windowDataSource.connectSource("setsid plasmawindowed io.github.infidel.newscurator "
                                        + ">/dev/null 2>&1 &")
         showNotice(i18n("Opening in a window…"))
-        windowedPoll.restart()
         windowedCheck.restart()
     }
 
@@ -491,11 +490,14 @@ PlasmoidItem {
         }
     }
 
+    // One probe, adaptive interval: fast while a window exists so a close is noticed quickly,
+    // slow otherwise. It must run in both states, including when the window was started by hand
+    // with plasmawindowed rather than with the button.
     Timer {
-        id: windowedPoll
-        interval: 5000
+        id: windowedProbe
+        interval: root.windowedActive ? 5000 : 15000
         repeat: true
-        running: false
+        running: true
         onTriggered: root.checkWindowed()
     }
 
@@ -504,17 +506,6 @@ PlasmoidItem {
         interval: 1500
         repeat: false
         onTriggered: root.checkWindowed()
-    }
-
-    Timer {
-        id: windowedIdlePoll
-        interval: 15000
-        repeat: true
-        running: true
-        onTriggered: {
-            if (!root.windowedActive)
-                root.checkWindowed()
-        }
     }
 
     // Detection, not recovery: the 60 s sync is too slow to notice an OOM kill, and the supervisor
