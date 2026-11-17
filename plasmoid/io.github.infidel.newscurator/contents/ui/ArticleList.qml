@@ -94,15 +94,71 @@ Item {
         return selectedFeedId === 0 && selectedFolder.length === 0 && view === kind
     }
 
-    // The source menu is rebuilt from scratch on every open: a Repeater delegate must be an Item
-    // and a submenu is a Popup, so the rows are created in JS. A fresh menu also keeps the bold
-    // state truthful without a long-lived binding. The menu itself is JS-owned, which is what makes
-    // destroying it (together with the rows Qt generates for submenus) possible.
-    property var scopeMenu: null
+    // The rows of the source menu are rebuilt on every open (a Repeater delegate must be an Item
+    // and a submenu is a Popup, so they are created in JS), but the Menu itself lives as long as
+    // the widget. Destroying a Menu while its delegates are bound makes Plasma's own Menu.qml
+    // evaluate `parent.width` on a null parent, which is the "Cannot read property 'width' of
+    // null" flood this replaced.
+    PlasmaComponents3.Menu { id: scopeMenu }
+    // Bookkeeping for the generated rows: the object plus what it selects, so the bold state can be
+    // updated in place instead of rebuilding the menu.
+    property var scopeMenuRows: []
+    property string scopeStructureKey: ""
 
     function newMenuObject(source, parent) {
-        return Qt.createQmlObject("import QtQuick; import org.kde.plasma.components as PC3; "
-                                  + source, parent)
+        var obj = Qt.createQmlObject("import QtQuick; import org.kde.plasma.components as PC3; "
+                                     + source, parent)
+        return obj
+    }
+
+    function trackRow(obj, kind, value) {
+        scopeMenuRows.push({ "obj": obj, "kind": kind, "value": value })
+        return obj
+    }
+
+    function clearScopeMenu() {
+        if (scopeMenu.opened)
+            scopeMenu.close()
+        for (var i = scopeMenuRows.length - 1; i >= 0; --i) {
+            var row = scopeMenuRows[i]
+            if (row && row.obj)
+                row.obj.destroy()
+        }
+        scopeMenuRows = []
+        scopeStructureKey = ""
+    }
+
+    // What the menu is built from. Selection is not part of it: it only changes bold state, which
+    // updates in place. Rebuilding a menu with a folder submenu re-creates the submenu popup, and
+    // Plasma's Menu.qml logs a delegate TypeError when that happens, so the rebuild stays rare.
+    function scopeStructure() {
+        var parts = []
+        for (var i = 0; i < folders.length; ++i)
+            parts.push("d:" + folders[i])
+        var loose = looseFeedList()
+        for (var j = 0; j < loose.length; ++j) {
+            var feed = loose[j]
+            parts.push("f:" + feed.id + ":" + (feed.title || feed.url) + ":" + feedIcon(feed.id))
+        }
+        return parts.join("|")
+    }
+
+    function rowSelected(kind, value) {
+        if (kind === "view")
+            return isSmartSelected(value)
+        if (kind === "feed")
+            return selectedFeedId === Number(value)
+        if (kind === "folder")
+            return selectedFolder === value
+        return false
+    }
+
+    function refreshScopeBold() {
+        for (var i = 0; i < scopeMenuRows.length; ++i) {
+            var row = scopeMenuRows[i]
+            if (row && row.obj && row.kind)
+                row.obj.font.bold = rowSelected(row.kind, row.value)
+        }
     }
 
     function addSourceRow(menu, text, iconName, iconSource, bold, kind, value) {
@@ -112,11 +168,16 @@ Item {
         row.icon.source = iconSource
         row.font.bold = bold
         row.triggered.connect(function () { listRoot.sourceSelected(kind, value) })
+        if (menu === scopeMenu)
+            trackRow(row, kind, value)
         menu.addItem(row)
     }
 
     function addSourceSeparator(menu) {
-        menu.addItem(newMenuObject("PC3.MenuSeparator { }", menu))
+        var separator = newMenuObject("PC3.MenuSeparator { }", menu)
+        if (menu === scopeMenu)
+            trackRow(separator, "", "")
+        menu.addItem(separator)
     }
 
     function addFolderSubmenu(menu, name) {
@@ -127,7 +188,10 @@ Item {
         var head = newMenuObject("PC3.MenuItem { }", sub)
         head.text = i18n("Everything in %1", name)
         head.icon.name = "folder-open"
+        head.font.bold = selectedFolder === name
         head.triggered.connect(function () { listRoot.sourceSelected("folder", name) })
+        if (menu === scopeMenu)
+            trackRow(head, "folder", name)
         sub.addItem(head)
 
         var list = folderFeeds(name)
@@ -152,35 +216,39 @@ Item {
     }
 
     function openSources() {
-        if (scopeMenu) {
-            scopeMenu.close()
-            scopeMenu.destroy()
-            scopeMenu = null
+        var structure = scopeStructure()
+        if (structure !== scopeStructureKey) {
+            clearScopeMenu()
+            buildScopeMenu()
+            scopeStructureKey = structure
+        } else {
+            refreshScopeBold()
         }
-        var menu = newMenuObject("PC3.Menu { }", listRoot)
-        addSourceRow(menu, i18n("Unread"), "mail-unread", "", isSmartSelected("unread"),
+        // Left edge under the button: a centred popup is what made the old menu hard to read.
+        scopeMenu.popup(sourceButton, 0, sourceButton.height)
+    }
+
+    function buildScopeMenu() {
+        addSourceRow(scopeMenu, i18n("Unread"), "mail-unread", "", isSmartSelected("unread"),
                      "view", "unread")
-        addSourceRow(menu, i18n("Starred"), "rating", "", isSmartSelected("starred"),
+        addSourceRow(scopeMenu, i18n("Starred"), "rating", "", isSmartSelected("starred"),
                      "view", "starred")
-        addSourceRow(menu, i18n("All items"), "view-list-details", "", isSmartSelected("all"),
+        addSourceRow(scopeMenu, i18n("All items"), "view-list-details", "", isSmartSelected("all"),
                      "view", "all")
         if (folders.length > 0)
-            addSourceSeparator(menu)
+            addSourceSeparator(scopeMenu)
         for (var i = 0; i < folders.length; ++i)
-            addFolderSubmenu(menu, String(folders[i]))
+            addFolderSubmenu(scopeMenu, String(folders[i]))
         var loose = looseFeedList()
         if (loose.length > 0)
-            addSourceSeparator(menu)
+            addSourceSeparator(scopeMenu)
         for (var j = 0; j < loose.length; ++j) {
             var feed = loose[j]
             var uri = feedIcon(feed.id)
-            addSourceRow(menu, feed.title || feed.url,
+            addSourceRow(scopeMenu, feed.title || feed.url,
                          uri.length > 0 ? "" : "application-rss+xml", uri,
                          selectedFeedId === feed.id, "feed", String(feed.id))
         }
-        scopeMenu = menu
-        // Left edge under the button: a centred popup is what made the old menu hard to read.
-        menu.popup(sourceButton, 0, sourceButton.height)
     }
 
     property string selectionTitle: ""
@@ -558,7 +626,10 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: Math.round(Kirigami.Units.smallSpacing * 0.6)
 
+                                // Cached icon first; a theme glyph covers a missing file and an
+                                // SVG that QtSvg refuses to parse, so the row never shows a gap.
                                 Image {
+                                    id: faviconImage
                                     visible: status === Image.Ready
                                     source: card.favicon
                                     sourceSize.width: Math.round(Kirigami.Units.gridUnit * 0.8)
@@ -567,6 +638,15 @@ Item {
                                     Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 0.8)
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
+                                }
+                                Kirigami.Icon {
+                                    visible: faviconImage.status !== Image.Ready
+                                    source: "application-rss+xml"
+                                    opacity: 0.6
+                                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
+                                    implicitHeight: implicitWidth
+                                    Layout.preferredWidth: implicitWidth
+                                    Layout.preferredHeight: implicitHeight
                                 }
 
                                 Text {

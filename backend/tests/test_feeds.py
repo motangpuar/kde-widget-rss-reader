@@ -142,7 +142,7 @@ if __name__ == "__main__":
 class FaviconTests(unittest.TestCase):
     """Icons must be discovered the way a browser does it, or the widget shows the wrong logo."""
 
-    def test_declared_icons_beat_the_fallback_and_svg_wins(self):
+    def test_declared_icons_beat_the_fallback_and_raster_wins(self):
         from knewsd import fetch
         html = (
             "<html><head>"
@@ -152,10 +152,20 @@ class FaviconTests(unittest.TestCase):
             "</head></html>"
         )
         links = fetch._icon_links(html, "https://example.com/blog/")
-        self.assertEqual(links[0], "https://example.com/blog/logo.svg")
-        self.assertIn("https://example.com/blog/touch.png", links)
-        # "/small.png" is origin-rooted, like a browser resolves it.
-        self.assertEqual(links[-1], "https://example.com/small.png")
+        # The largest raster first; QtSvg drops constructs browsers accept, so SVG is the fallback.
+        self.assertEqual(links[0], "https://example.com/blog/touch.png")
+        self.assertEqual(links[1], "https://example.com/small.png")
+        self.assertEqual(links[-1], "https://example.com/blog/logo.svg")
+
+    def test_svg_quoted_url_is_normalized(self):
+        from knewsd import fetch
+        blob = b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(\'#g\')"/></svg>'
+        fixed = fetch.normalize_svg(blob)
+        self.assertIn(b'url(#g)', fixed)
+        self.assertNotIn(b"url('#g')", fixed)
+        # A payload with no paint server is untouched.
+        plain = b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"
+        self.assertIs(fetch.normalize_svg(plain), plain)
 
     def test_base_href_and_unquoted_attributes(self):
         from knewsd import fetch

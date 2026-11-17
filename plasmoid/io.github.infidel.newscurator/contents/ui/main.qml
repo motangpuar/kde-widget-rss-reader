@@ -138,7 +138,13 @@ PlasmoidItem {
     // The widget is the supervisor: when it goes away, so does the daemon it started.
     // bootstrap.sh refuses to touch a backend it did not start (e.g. the systemd unit), and the
     // daemon also reaps itself after KNEWS_IDLE_EXIT seconds without a request.
-    Component.onDestruction: backendLauncher.stop()
+    // Only the instance that started the daemon stops it. A second client (plasmawindowed, a
+    // duplicate widget) adopts the running daemon, and stopping that on exit used to take the
+    // panel widget offline until its supervisor noticed.
+    Component.onDestruction: {
+        if (backendLauncher.startedHere)
+            backendLauncher.stop()
+    }
 
     // ------------------------------------------------------------- update check
     // Opt-in, one request per 24 h, and it must never surface an error: offline, rate limited or
@@ -446,8 +452,14 @@ PlasmoidItem {
         running: root.backendUp
         onTriggered: {
             Api.request("GET", "/api/health", null, function (status, data) {
-                if (status !== 200 || !data || !data.ok)
-                    root.fail(status)
+                if (status === 200 && data && data.ok)
+                    return
+                root.fail(status)
+                // The port may have changed under us (another client restarted the daemon).
+                // bootstrap answers /api/health first, so this adopts the live daemon and reports
+                // its endpoint immediately instead of leaving stale thumbnail URLs behind.
+                if (!backendLauncher.busy && !root.backendStoppedByUser)
+                    backendLauncher.start()
             })
         }
     }

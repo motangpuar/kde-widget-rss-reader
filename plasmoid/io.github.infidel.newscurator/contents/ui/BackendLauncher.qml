@@ -22,6 +22,9 @@ Item {
     // idle | starting | running | already | stopped | no-python | failed | missing
     property string state: "idle"
     property string detail: ""
+    // True only when this instance started the daemon. A second client (a plasmawindowed
+    // instance, a second widget) adopts a running daemon instead, and must not stop it on exit.
+    property bool startedHere: false
     // Channel the widget itself must use, learned from the daemon.
     property int activePort: 0
     property string activeSocket: ""
@@ -102,10 +105,14 @@ Item {
         parseEndpoint(out)
         if (out.indexOf("BOOTSTRAP_STOPPED") >= 0) {
             state = "stopped"
+            startedHere = false
         } else if (out.indexOf("BOOTSTRAP_ALREADY") >= 0) {
             state = "already"
         } else if (out.indexOf("BOOTSTRAP_STARTED") >= 0) {
             state = "running"
+            // This process owns the daemon now and is allowed to stop it on destruction. An
+            // "already" answer means we adopted a daemon someone else started.
+            startedHere = true
         } else if (out.indexOf("BOOTSTRAP_NO_PYTHON") >= 0) {
             state = "no-python"
         } else if (exitCode === 3 || out.indexOf("missing at") >= 0) {

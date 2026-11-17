@@ -120,6 +120,24 @@ def _sniff_ext(blob: bytes, content_type: str) -> str:
     return ""
 
 
+def normalize_svg(blob: bytes) -> bytes:
+    """Rewrite the SVG constructs QtSvg rejects but browsers accept.
+
+    QtSvg resolves paint servers only as ``url(#id)``; ``url('#id')`` and ``url("#id")`` are parsed
+    as an empty property and the fill is dropped, with a ``Could not resolve property:`` line on
+    stderr. Rewriting the quotes keeps the icon intact and the log quiet.
+    """
+    if b"url(" not in blob:
+        return blob
+    try:
+        text = blob.decode("utf-8")
+    except UnicodeDecodeError:
+        return blob
+    pattern = re.compile(r"""url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)""")
+    fixed = pattern.sub(r"url(#\2)", text)
+    return fixed.encode("utf-8") if fixed != text else blob
+
+
 def cache_image(url: str, timeout: float = 15.0) -> str:
     """Download an image into the cache; return a file:// URI ("" on failure)."""
     if not url or url.startswith("file:"):
@@ -152,6 +170,8 @@ def cache_image(url: str, timeout: float = 15.0) -> str:
     ext = _sniff_ext(blob, ctype)
     if not ext or len(blob) < 16:
         return ""
+    if ext == ".svg":
+        blob = normalize_svg(blob)
     if not declared and not ext:
         return ""
     target = images / f"{key}{ext}"
@@ -260,8 +280,10 @@ def _icon_links(html_text: str, page_url: str) -> list[str]:
         href = href.strip()
         if not href or href.startswith("data:"):
             continue
-        # Vector first (crisp at panel size), then the biggest raster.
-        rank = 0 if "svg" in rel or href.lower().endswith(".svg") else 1
+        # Raster first: an icon renders at 16 to 22 px, and Qt's SVG parser drops constructs that
+        # browsers accept (quoted url('#id'), CSS variables, masks). A site that offers a PNG gets
+        # the PNG; SVG is the fallback and only when nothing else is declared.
+        rank = 1 if "svg" in rel or href.lower().endswith(".svg") else 0
         size = 0
         sizes_match = re.search(r"sizes\s*=\s*[\"']?([0-9]+)x", tag, re.I)
         if sizes_match:
