@@ -362,7 +362,8 @@ Item {
                     implicitHeight: parent.height
                     leftPadding: Kirigami.Units.smallSpacing
                     rightPadding: Kirigami.Units.smallSpacing
-
+                    
+                    enabled: listRoot.total > 0
                     Layout.fillWidth: true
                     Layout.minimumWidth: Kirigami.Units.gridUnit * 6
                     Layout.preferredWidth: sourceContent.implicitWidth + leftPadding + rightPadding
@@ -444,6 +445,7 @@ Item {
                 PlasmaComponents3.ToolButton {
                     icon.name: "edit-find"
                     display: AbstractButton.IconOnly
+                    enabled: listRoot.total > 0
                     implicitHeight: parent.height
                     onClicked: {
                         listRoot.searchOpen = !listRoot.searchOpen
@@ -464,6 +466,7 @@ Item {
                     icon.name: "view-refresh"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
+                    enabled: listRoot.total > 0
                     onClicked: listRoot.refreshRequested()
                     visible: !listRoot.refreshRunning
                     PlasmaComponents3.ToolTip {

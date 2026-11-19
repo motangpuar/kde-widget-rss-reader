@@ -1003,6 +1003,7 @@ PlasmoidItem {
                 return
             refreshRunning = !!data.running
             if (!data.running) {
+                showNotice(i18n("Feed refreshed.."))
                 loadState(true)
                 if (article)
                     loadItems(true)
