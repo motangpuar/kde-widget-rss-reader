@@ -1129,6 +1129,7 @@ PlasmoidItem {
                            + (failures.length > 3 ? i18n(" and %1 more", failures.length - 3) : ""))
             }
             loadState(true)
+            spinnerLoading = false
         })
     }
 
@@ -1389,54 +1390,70 @@ PlasmoidItem {
             onConfirmed: root.markAllRead()
             onCancelled: root.confirmMarkAllOpen = false
         }
-
-        Rectangle {
-            id: noticeBar
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: Kirigami.Units.smallSpacing
-            width: Math.min(parent.width - 2 * Kirigami.Units.smallSpacing,
-                            noticeText.implicitWidth + undoButton.implicitWidth
-                            + Kirigami.Units.gridUnit * 3)
-            height: Math.max(noticeText.implicitHeight, undoButton.implicitHeight)
-                    + Kirigami.Units.smallSpacing * 2
-            radius: Kirigami.Units.smallSpacing
-            color: Kirigami.Theme.backgroundColor
-            border.width: 1
-            border.color: Kirigami.Theme.textColor
-            opacity: root.notice.length > 0 ? 0.97 : 0
-            visible: opacity > 0
-
-            Behavior on opacity { NumberAnimation { duration: 120 } }
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Kirigami.Units.smallSpacing * 2
-                anchors.rightMargin: Kirigami.Units.smallSpacing
-                spacing: Kirigami.Units.smallSpacing
-
-                Text {
-                    id: noticeText
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
-                    text: root.notice
-                    color: Kirigami.Theme.textColor
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 4
-                    elide: Text.ElideRight
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.75)
-                }
-
-                PlasmaComponents3.Button {
-                    id: undoButton
-                    Layout.alignment: Qt.AlignVCenter
-                    visible: root.undoMarkAll !== null
-                    text: i18n("Undo")
-                    icon.name: "edit-undo"
-                    // The banner is short-lived, so keep the undo tap cheap and single.
-                    onClicked: root.undoMarkAllRead()
-                }
+    Kirigami.ShadowedRectangle {
+        id: noticeBar
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: Kirigami.Units.smallSpacing
+        width: Math.min(parent.width - 2 * Kirigami.Units.smallSpacing,
+                        noticeText.implicitWidth
+                        + (undoButton.visible ? undoButton.implicitWidth : 0)
+                        + closeButton.implicitWidth
+                        + Kirigami.Units.gridUnit * 3)
+        height: Math.max(noticeText.implicitHeight,
+                         undoButton.visible ? undoButton.implicitHeight : 0,
+                         closeButton.implicitHeight)
+                + Kirigami.Units.smallSpacing * 2
+        radius: Kirigami.Units.smallSpacing
+        color: Kirigami.Theme.backgroundColor
+        border.width: 1
+        border.color: Kirigami.Theme.textColor
+        opacity: root.notice.length > 0 ? 0.97 : 0
+        visible: opacity > 0
+    
+        shadow.size: Kirigami.Units.gridUnit
+        shadow.yOffset: 2
+        shadow.color: Qt.rgba(0, 0, 0, 0.35)
+    
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+    
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Kirigami.Units.smallSpacing * 2
+            anchors.rightMargin: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
+    
+            Text {
+                id: noticeText
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                text: root.notice
+                color: Kirigami.Theme.textColor
+                wrapMode: Text.Wrap
+                maximumLineCount: 4
+                elide: Text.ElideRight
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.75)
+            }
+    
+            PlasmaComponents3.Button {
+                id: undoButton
+                Layout.alignment: Qt.AlignVCenter
+                visible: root.undoMarkAll !== null
+                text: i18n("Undo")
+                icon.name: "edit-undo"
+                onClicked: root.undoMarkAllRead()
+            }
+    
+            PlasmaComponents3.ToolButton {
+                id: closeButton
+                Layout.alignment: Qt.AlignTop
+                icon.name: "window-close"
+                display: AbstractButton.IconOnly
+                onClicked: root.notice = ""
+                PlasmaComponents3.ToolTip { text: i18n("Dismiss") }
             }
         }
+    }
+
     }
 }
