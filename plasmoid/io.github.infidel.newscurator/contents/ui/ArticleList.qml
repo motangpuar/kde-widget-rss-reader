@@ -360,16 +360,16 @@ Item {
                     id: sourceButton
                     objectName: "source-button"
                     implicitHeight: parent.height
-                    // Compact: content width + padding, but never more than the bar can spare, so a
-                    // long feed name elides instead of pushing the actions out.
-                    implicitWidth: Math.min(sourceContent.implicitWidth
-                                            + leftPadding + rightPadding,
-                                            Math.max(Kirigami.Units.gridUnit * 8,
-                                                     header.width * 0.62))
-                    Layout.maximumWidth: implicitWidth
                     leftPadding: Kirigami.Units.smallSpacing
                     rightPadding: Kirigami.Units.smallSpacing
+
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 6
+                    Layout.preferredWidth: sourceContent.implicitWidth + leftPadding + rightPadding
+                    Layout.maximumWidth: Layout.preferredWidth
+
                     text: listRoot.selectionTitle
+
                     icon.name: listRoot.scopeIconName().length > 0
                                ? listRoot.scopeIconName()
                                : listRoot.scopeFallbackIconName()
