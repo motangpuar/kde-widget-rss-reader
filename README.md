@@ -11,6 +11,8 @@ cached images on the local machine. No account, no cloud, no telemetry.
 
 Plasmoid ID: `io.github.infidel.newscurator`
 
+![Demo](docs/images/hero.gif)
+
 ## Features
 
 - Scope menu with folders, single feeds and the smart views Unread, Starred and All.
@@ -83,6 +85,15 @@ The first refresh starts immediately. Articles appear as each feed answers.
 | Text appearance in the reader | `Text` button at the end of the reader toolbar |
 | List text size | *Settings → Reading*, first row |
 | Backend status or a new release | the strip above the list, visible only when it has something to report |
+
+## Widget vs Window Mode
+
+| Action | | 
+| --- | --- | 
+| Widget Mode List | ![News Curator running as a widget with the article list](docs/images/widget-mode.png) |
+| Widget Mode Read | ![News Curator running as a widget with the article read](docs/images/widget-read.png) |
+| Window Mode List | ![News Curator running as a window with the article list](docs/images/window-mode.png) |
+| Window Mode Read | ![News Curator running as a window with the article read](docs/images/window-read.png) |
 
 ## Settings
 

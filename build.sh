@@ -108,11 +108,21 @@ PY
 STAGE="$DIST/stage"
 ROOT="$STAGE/news-curator-$VERSION"
 mkdir -p "$ROOT"
-for item in plasmoid backend systemd icons docs install.sh uninstall.sh dev-reload.sh build.sh \
-            README.md CHANGELOG.md LICENSE; do
+for item in plasmoid backend systemd icons desktop install.sh uninstall.sh dev-reload.sh \
+            build.sh README.md CHANGELOG.md LICENSE; do
     [ -e "$PROJECT_DIR/$item" ] || die "missing $item"
     cp -r "$PROJECT_DIR/$item" "$ROOT/"
 done
+
+# --- docs: only *.md, preserve structure, skip images ---
+[ -d "$PROJECT_DIR/docs" ] || die "missing docs/"
+
+while IFS= read -r -d '' f; do
+    rel="${f#"$PROJECT_DIR/"}"                 # docs/foo.md, docs/sub/bar.md
+    mkdir -p "$ROOT/$(dirname "$rel")"
+    cp "$f" "$ROOT/$rel"
+done < <(find "$PROJECT_DIR/docs" -type f -name '*.md' -print0)
+
 find "$ROOT" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find "$ROOT" -name '*.pyc' -delete 2>/dev/null || true
 # Sorted names, zeroed ownership and a fixed mtime keep the members identical; gzip -n keeps the

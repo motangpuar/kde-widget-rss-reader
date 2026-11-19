@@ -6,6 +6,31 @@ and the version numbers follow [Semantic Versioning](https://semver.org/spec/v2.
 Releases before 1.10.0 are described on the
 [releases page](https://github.com/motangpuar/kde-widget-rss-reader/releases).
 
+## 1.11.0
+
+### Notice
+
+- This is a pre-release under active development. Expect changes before 1.11.0 is final.
+
+### Added
+
+- Window mode. A header action opens the widget in its own window. The panel
+  shows the windowed state in the list strip with a close action, and keeps 
+  supervising the backend while the window is open.
+
+### Changed
+
+- The panel list stays empty while a window is open, so the same articles are not shown twice.
+- Change load opml load from QML XHR based into executable cat based
+
+### Fixed
+
+- Closing a widget instance no longer stops a backend that another instance started.
+- A moved backend port is followed at once, because the bootstrap re-runs when a health probe fails.
+- The scope menu is built once and its bold rows update in place, instead of the menu being rebuilt on every open.
+- Site icons: a raster icon is preferred over SVG when a site declares both, `url('#id')` 
+  is normalized so SVG gradients keep rendering, and a theme glyph replaces a cached icon that cannot be drawn.
+
 ## 1.10.0
 
 ### Added

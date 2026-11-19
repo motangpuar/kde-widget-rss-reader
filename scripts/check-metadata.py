@@ -75,8 +75,8 @@ def main():
         fail(f"KPlugin.Id '{plugin['Id']}' does not match the package directory '{PLASMOID_ID}'")
 
     version = plugin.get("Version", "")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version or ""):
-        fail(f"KPlugin.Version '{version}' is not X.Y.Z")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-(dev|beta|rc)\.\d+)?", version or ""):
+        fail(f"KPlugin.Version '{version}' is not X.Y.Z or X.Y.Z-(dev|beta|rc).N")
 
     config = ROOT / "backend" / "knewsd" / "config.py"
     if config.is_file():

@@ -152,6 +152,33 @@ class Api:
         self.store = store
         self.refresh = RefreshManager(store)
         self.icons = IconRepair(store)
+        # Handover slot for "open in a window": the panel instance posts what it is looking at,
+        # the window instance reads it once on start. Process memory, so it cannot go stale on
+        # disk and it disappears with the daemon.
+        self.window_state: dict[str, Any] = {}
+
+    def window_state_get(self) -> dict[str, Any]:
+        return {"state": dict(self.window_state)}
+
+    def window_state_set(self, body: dict[str, Any]) -> dict[str, Any]:
+        view = str(body.get("view") or "unread")
+        if view not in ("unread", "starred", "all"):
+            view = "unread"
+        try:
+            feed = int(body.get("feed") or 0)
+        except (TypeError, ValueError):
+            feed = 0
+        try:
+            item = int(body.get("item") or 0)
+        except (TypeError, ValueError):
+            item = 0
+        self.window_state = {
+            "view": view,
+            "feed": max(0, feed),
+            "folder": str(body.get("folder") or ""),
+            "item": max(0, item),
+        }
+        return {"ok": True, "state": dict(self.window_state)}
 
     # ------------------------------------------------------------ serialisers
     def state(self) -> dict[str, Any]:
@@ -160,6 +187,9 @@ class Api:
             "feeds": feeds,
             "folders": self.store.folders(),
             "counts": self.store.counts(),
+            # Starred ids, so a client that only polls state can keep its star buttons honest
+            # without reloading the whole list after another instance toggles a star.
+            "stars": self.store.starred_ids(),
             "prefs": self.store.prefs(),
             "refresh": self.refresh.state,
             "icons": self.icons.state,
@@ -494,6 +524,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._error(404, "no thumbnail")
                 else:
                     self._send(200, result[0], result[1])
+            elif route == "/api/window-state":
+                self._send(200, self.api.window_state_get())
             elif route == "/api/discover":
                 self._send(200, self.api.discover(query))
             elif route == "/api/validate":
@@ -647,6 +679,8 @@ class Handler(BaseHTTPRequestHandler):
                 feed_id = body.get("feed")
                 started = self.api.refresh.start(int(feed_id) if feed_id else None)
                 self._send(200, {"started": started, "status": self.api.refresh.state})
+            elif route == "/api/window-state":
+                self._send(200, self.api.window_state_set(body))
             elif route == "/api/prefs":
                 prefs = body.get("prefs") or {}
                 self._send(200, {"prefs": store.set_prefs(dict(prefs)) if isinstance(prefs, dict) else store.prefs()})

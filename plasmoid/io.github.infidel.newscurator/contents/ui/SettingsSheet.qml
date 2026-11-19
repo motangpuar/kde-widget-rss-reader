@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents3
+import org.kde.plasma.plasma5support as P5Support
 import "Api.js" as Api
 
 Item {
@@ -18,6 +19,7 @@ Item {
     property string installedVersion: ""
     property string updateVersion: ""
     property string skippedVersion: ""
+    property bool updateChecking: false
     property bool iconsRunning: false
     property int iconsDone: 0
     property int iconsTotal: 0
@@ -280,30 +282,39 @@ Item {
         })
     }
 
-    function loadOpmlFile(url) {
-        var path = url.toString()
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState !== XMLHttpRequest.DONE)
-                return
-            var text = xhr.responseText || ""
-            if (text.indexOf("<opml") < 0) {
-                sheet.opmlStatus = i18n("That file is not an OPML export.")
-                return
-            }
-            sheet.opmlStatus = i18n("Importing %1…", path.replace(/^file:\/\//, ""))
-            sheet.importOpml(text)
-        }
-        xhr.open("GET", path)
-        xhr.send()
-    }
-
     FileDialog {
         id: opmlDialog
         title: i18n("Import OPML")
         fileMode: FileDialog.OpenFile
         nameFilters: [i18n("OPML exports (*.opml *.xml)"), i18n("All files (*)")]
-        onAccepted: sheet.loadOpmlFile(selectedFile)
+        onAccepted: loadOpmlFile(selectedFile)
+    }
+
+    P5Support.DataSource {
+        id: exec
+        engine: "executable"
+        connectedSources: []
+        onNewData: (source, data) => {
+            disconnectSource(source)
+            if (data["exit code"] !== 0) {
+                sheet.opmlStatus = i18n("Could not read file: %1", data["stderr"] || "unknown error")
+                return
+            }
+            var text = data["stdout"] || ""
+            if (text.indexOf("<opml") < 0) {
+                sheet.opmlStatus = i18n("That file is not an OPML export.")
+                return
+            }
+            sheet.opmlStatus = i18n("Importing OPML...")
+            showNotice(i18n("Importing OPML..."))
+            sheet.importOpml(text)
+        }
+    }
+    
+    function loadOpmlFile(url) {
+        var path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
+        sheet.opmlStatus = i18n("Reading %1", path)
+        exec.connectSource("cat '" + path.replace(/'/g, "'\\''") + "'")
     }
 
     FileDialog {
@@ -777,12 +788,12 @@ Item {
                         PlasmaComponents3.TextArea {
                             id: urlsArea
                             Layout.fillWidth: true
-                            Layout.minimumHeight: Kirigami.Units.gridUnit * 3.5
+                            Layout.minimumHeight: Kirigami.Units.gridUnit * 4.5
                             placeholderText: "lwn.net/headlines/rss\nhttps://arstechnica.com/feed/\nexample.substack.com"
                             wrapMode: TextEdit.Wrap
                             background: Rectangle {
-                                color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                               Kirigami.Theme.textColor.b, 0.06)
+                                //color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                //               Kirigami.Theme.textColor.b, 0.06)
                                 border.width: 1
                                 border.color: Qt.rgba(Kirigami.Theme.textColor.r,
                                                       Kirigami.Theme.textColor.g,
@@ -868,6 +879,7 @@ Item {
                             }
                         }
 
+                        // Import from Opml Row 
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: 1
@@ -875,14 +887,33 @@ Item {
                             color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
                                            Kirigami.Theme.textColor.b, 0.1)
                         }
-
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Kirigami.Units.smallSpacing
+                            Text {
+                                Layout.fillWidth: true
+                                text: i18n("Import From File")
+                                color: Kirigami.Theme.textColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                            }
+
                             PlasmaComponents3.Button {
                                 text: i18n("From OPML file…")
                                 icon.name: "document-import"
                                 onClicked: opmlDialog.open()
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        // Export Feeds to OPML Row 
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+                            Text {
+                                Layout.fillWidth: true
+                                text: i18n("Export Feed to File")
+                                color: Kirigami.Theme.textColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
                             }
                             PlasmaComponents3.Button {
                                 text: i18n("Save OPML file…")
@@ -1028,6 +1059,12 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: Kirigami.Units.smallSpacing
+                            PlasmaComponents3.BusyIndicator {
+                                visible: sheet.iconsRunning
+                                running: visible
+                                implicitWidth: Kirigami.Units.gridUnit * 1.3
+                                implicitHeight: implicitWidth
+                            }
                             PlasmaComponents3.Button {
                                 text: i18n("Refresh source icons")
                                 icon.name: "image-x-generic"
@@ -1155,10 +1192,16 @@ Item {
                         RowLayout {
                             Layout.fillWidth: true
                             Item { Layout.fillWidth: true }
+                            PlasmaComponents3.BusyIndicator {
+                                visible: sheet.updateChecking
+                                running: visible
+                                implicitWidth: Kirigami.Units.gridUnit * 1.3
+                                implicitHeight: implicitWidth
+                            }
                             PlasmaComponents3.Button {
                                 text: i18n("Check now")
                                 icon.name: "view-refresh"
-                                enabled: sheet.updateCheckEnabled
+                                enabled: sheet.updateCheckEnabled && !sheet.updateChecking
                                 onClicked: sheet.updateCheckRequested()
                             }
                         }

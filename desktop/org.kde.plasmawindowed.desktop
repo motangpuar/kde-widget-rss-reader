@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=News Curator
+Comment=Window identity for the plasmawindowed host, so the task manager shows the widget icon
+Exec=plasmawindowed io.github.infidel.newscurator
+Icon=newscurator
+Terminal=false
+NoDisplay=true
+Categories=Network;News;
+StartupWMClass=org.kde.plasmawindowed

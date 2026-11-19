@@ -25,6 +25,36 @@ Item {
     property bool backendStopped: false
     // A plasmawindowed instance of this applet is running: the panel copy only supervises.
     property bool windowedActive: false
+    // True while the supervisor still believes the backend can come back: the centred block then
+    // shows a spinner instead of a static warning.
+    property bool backendRetrying: false
+    // The window has been asked for but the probe has not seen it yet: spin inside the button.
+    property bool windowedPending: false
+    // A spinner on an empty pane should not flicker for a local answer, so the first paint waits.
+    property bool initialLoadingVisible: false
+    // Star toggles are painted from this map, never by rewriting the row array: replacing the
+    // model rebuilds every delegate, which is what made the list flicker and move on every click.
+    // main.qml clears it once fresh data arrives from the server.
+    property var starOverrides: ({})
+    // Starred ids reported by the daemon state, merged under the local overrides.
+    property var serverStars: ({})
+    // Offset to restore when the row array is replaced without a navigation. A JS array model
+    // resets the view on every reassignment, which is what sent the list back to the top after a
+    // refresh or a star click.
+    property real restoreContentY: 0
+    // The palette accent, scaled once so it survives as a small glyph. The theme in use has a
+    // pale highlight (167,167,193) that is invisible on a white list, so a light theme darkens the
+    // accent and a dark theme lifts it. Derived from textColor, which is always readable by
+    // definition, instead of guessing from a background role.
+    readonly property color starAccent: {
+        var c = Kirigami.Theme.highlightColor
+        var t = Kirigami.Theme.textColor
+        var lightTheme = (0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b) < 0.5
+        return lightTheme ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
+    }
+    // True when this QML is the window instance itself. It keeps the full widget and never offers
+    // to open a second window.
+    property bool windowedHost: false
     // Set by the update check in main.qml; empty means "nothing to say".
     property string updateVersion: ""
     property string statusMessage: ""
@@ -270,6 +300,27 @@ Item {
     signal settingsRequested()
     signal sourceSelected(string kind, string value)
     signal loadMoreRequested()
+    onItemsChanged: {
+        if (items.length === 0) {
+            restoreContentY = 0
+            return
+        }
+        var target = restoreContentY
+        Qt.callLater(function () {
+            var maxY = Math.max(0, itemView.contentHeight - itemView.height)
+            itemView.contentY = Math.min(target, maxY)
+        })
+    }
+
+    Timer {
+        id: initialSpinnerDelay
+        interval: 250
+        repeat: false
+        running: listRoot.loading && listRoot.items.length === 0
+        onTriggered: listRoot.initialLoadingVisible = true
+    }
+    onLoadingChanged: if (!loading) initialLoadingVisible = false
+
     signal restartRequested()
     signal windowedRequested()
     signal windowedCloseRequested()
@@ -419,10 +470,22 @@ Item {
                     PlasmaComponents3.ToolTip { text: i18n("Add feed") }
                 }
                 PlasmaComponents3.ToolButton {
+                    visible: !listRoot.windowedHost
                     icon.name: "window-new"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
+                    checkable: true
+                    // Checked is the feedback that the window exists: the button keeps the pressed
+                    // Plasma background for as long as the panel copy stays in windowed mode.
+                    checked: listRoot.windowedActive || listRoot.windowedPending
                     onClicked: listRoot.windowedRequested()
+                    PlasmaComponents3.BusyIndicator {
+                        anchors.centerIn: parent
+                        visible: listRoot.windowedPending && !listRoot.windowedActive
+                        running: visible
+                        implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
+                        implicitHeight: implicitWidth
+                    }
                     PlasmaComponents3.ToolTip {
                         text: listRoot.windowedActive ? i18n("Running in a window")
                                                       : i18n("Open in a window")
@@ -466,8 +529,8 @@ Item {
             id: statusStrip
             readonly property bool backendProblem: !listRoot.backendUp
             readonly property bool hasUpdate: listRoot.updateVersion.length > 0
-            readonly property bool windowed: listRoot.windowedActive
-            visible: backendProblem || hasUpdate || windowed
+            readonly property bool windowed: false
+            visible: backendProblem || hasUpdate
             Layout.fillWidth: true
             implicitHeight: visible
                             ? stripLayout.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
@@ -559,10 +622,10 @@ Item {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !listRoot.windowedActive
 
             ListView {
                 id: itemView
+                visible: !listRoot.windowedActive
                 anchors.fill: parent
                 clip: true
                 // The Plasma scroll bar is an overlay; without a margin the last characters of a
@@ -575,6 +638,10 @@ Item {
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 onContentYChanged: {
+                    // A model reset reports offset 0 with no delegates; that is not a scroll and
+                    // must not overwrite the offset the restore uses.
+                    if (count > 0 || contentY > 0)
+                        listRoot.restoreContentY = contentY
                     if (contentY + height > contentHeight - Kirigami.Units.gridUnit * 8)
                         listRoot.loadMoreRequested()
                 }
@@ -592,6 +659,12 @@ Item {
                     readonly property bool hovered: cardHover.hovered
                     HoverHandler { id: cardHover }
                     readonly property bool unread: modelData.read === 0
+                    readonly property var starOverride: listRoot.starOverrides[modelData.id]
+                    readonly property bool starred: starOverride !== undefined
+                                                    ? starOverride.value
+                                                    : (listRoot.serverStars[String(modelData.id)] !== undefined
+                                                       ? listRoot.serverStars[String(modelData.id)]
+                                                       : modelData.starred === 1)
                     readonly property string favicon: listRoot.feedIcon(modelData.feed_id)
 
                     Rectangle {
@@ -649,7 +722,9 @@ Item {
                                 lineHeight: 1.15
                                 lineHeightMode: Text.ProportionalHeight
                                 wrapMode: Text.WordWrap
-                                maximumLineCount: 2
+                                // Narrow widget: one line, so title, source, author and date keep
+                                // the row without the summary pushing them around.
+                                maximumLineCount: card.width > Kirigami.Units.gridUnit * 24 ? 2 : 1
                                 elide: Text.ElideRight
                             }
 
@@ -680,19 +755,48 @@ Item {
                                     Layout.preferredHeight: implicitHeight
                                 }
 
+                                // Source, author and date are three separate fields: the date keeps
+                                // its width, the author gives way, and the source gives way first.
+                                // One joined string used to elide the author and the date away.
                                 Text {
                                     Layout.fillWidth: true
-                                    text: {
-                                        var parts = [card.modelData.feed_title]
-                                        if (card.modelData.author)
-                                            parts.push(card.modelData.author)
-                                        parts.push(Api.relativeTime(card.modelData.published))
-                                        return parts.filter(function (p) { return !!p }).join(" · ")
-                                    }
+                                    text: card.modelData.feed_title || ""
                                     color: Kirigami.Theme.disabledTextColor
+                                    font.pixelSize:
+                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    visible: !!card.modelData.author
+                                    text: "·"
+                                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                   Kirigami.Theme.textColor.b, 0.35)
+                                    font.pixelSize:
+                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
+                                }
+                                Text {
+                                    Layout.maximumWidth: Math.round(card.width * 0.42)
+                                    visible: !!card.modelData.author
+                                    text: card.modelData.author || ""
+                                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                   Kirigami.Theme.textColor.b, 0.78)
                                     font.pixelSize:
                                         Math.round(Kirigami.Units.gridUnit * 0.66 * listRoot.textScale)
                                     elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: "·"
+                                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                   Kirigami.Theme.textColor.b, 0.35)
+                                    font.pixelSize:
+                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
+                                }
+                                Text {
+                                    // No fillWidth and no elide: the date never loses its space.
+                                    text: Api.relativeTime(card.modelData.published)
+                                    color: Kirigami.Theme.disabledTextColor
+                                    font.pixelSize:
+                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
                                 }
                             }
 
@@ -735,15 +839,34 @@ Item {
                             Layout.alignment: Qt.AlignTop
                             spacing: 0
                             PlasmaComponents3.ToolButton {
-                                icon.name: card.modelData.starred === 1 ? "rating" : "rating-unrated"
-                                display: AbstractButton.IconOnly
                                 focusPolicy: Qt.NoFocus
                                 implicitWidth: Kirigami.Units.iconSizes.smallMedium
                                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
-                                opacity: card.modelData.starred === 1 || card.hovered ? 1 : 0
-                                onClicked: listRoot.starToggled(card.modelData.id,
-                                                                card.modelData.starred === 1)
-                                PlasmaComponents3.ToolTip { text: i18n("Toggle star") }
+                                padding: 0
+                                opacity: card.starred || card.hovered ? 1 : 0.65
+                                onClicked: listRoot.starToggled(card.modelData.id, card.starred)
+
+                                // A text glyph, not a themed icon: the icon theme on this machine
+                                // is `freedesktop`, where `rating` and `rating-unrated` resolve to
+                                // the same glyph and ignore colour, and the accent here is a pale
+                                // lavender that disappears next to the text. Filled vs hollow plus
+                                // a saturated gold reads in every theme.
+                                contentItem: Text {
+                                    text: card.starred ? "\u2605" : "\u2606"
+                                    // Theme accent, darkened only when it is too light to read on
+                                    // the list background. Hollow star stays plain text colour.
+                                    color: card.starred
+                                           ? listRoot.starAccent
+                                           : Qt.rgba(Kirigami.Theme.textColor.r,
+                                                     Kirigami.Theme.textColor.g,
+                                                     Kirigami.Theme.textColor.b, 0.55)
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                PlasmaComponents3.ToolTip {
+                                    text: card.starred ? i18n("Remove star") : i18n("Add star")
+                                }
                             }
                             PlasmaComponents3.ToolButton {
                                 icon.name: "internet-services"
@@ -765,11 +888,27 @@ Item {
                 anchors.centerIn: parent
                 width: parent.width * 0.8
                 visible: listRoot.windowedActive
-                         || (listRoot.items.length === 0 && !listRoot.loading)
+                         || (listRoot.items.length === 0 && (!listRoot.loading
+                                                             || listRoot.initialLoadingVisible))
                 spacing: Kirigami.Units.smallSpacing
 
+                PlasmaComponents3.BusyIndicator {
+                    // KDE style: the indicator sits where the content will appear, not on a modal
+                    // overlay, and it covers the two waits that can take a moment on this pane.
+                    Layout.alignment: Qt.AlignHCenter
+                    readonly property bool waiting: (listRoot.initialLoadingVisible
+                                                     && listRoot.items.length === 0)
+                                                    || (!listRoot.backendUp
+                                                        && listRoot.backendRetrying)
+                    visible: !listRoot.windowedActive && waiting
+                    running: visible
+                    implicitWidth: Kirigami.Units.iconSizes.large
+                    implicitHeight: implicitWidth
+                }
                 Kirigami.Icon {
                     Layout.alignment: Qt.AlignHCenter
+                    visible: !(listRoot.initialLoadingVisible && listRoot.items.length === 0)
+                             && (listRoot.backendUp || !listRoot.backendRetrying)
                     source: !listRoot.backendUp ? "network-disconnect"
                           : listRoot.windowedActive ? "window-new" : "mail-unread"
                     implicitWidth: Kirigami.Units.iconSizes.huge
@@ -785,13 +924,25 @@ Item {
                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
                     text: !listRoot.backendUp
                           ? (listRoot.statusMessage || i18n("Waiting for the news backend…"))
+                          : listRoot.items.length === 0 && listRoot.loading
+                            ? i18n("Loading articles…")
                           : listRoot.windowedActive
-                            ? i18n("This widget is running in a window. The panel copy keeps the "
-                                   + "backend alive; close the window to read here again.")
+                            ? i18n("Window mode is active. The list is shown in the window; "
+                                   + "close it to read here again.")
                           : listRoot.searchText ? i18n("No matches for “%1”.", listRoot.searchText)
                           : listRoot.view === "starred" ? i18n("Nothing starred yet.")
                           : listRoot.view === "all" ? i18n("No articles yet. Press refresh.")
                           : i18n("You are all caught up.")
+                }
+
+                // Symbol above, message in the middle, the way out underneath.
+                PlasmaComponents3.Button {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: Kirigami.Units.smallSpacing
+                    visible: listRoot.windowedActive
+                    text: i18n("Close window")
+                    icon.name: "window-close"
+                    onClicked: listRoot.windowedCloseRequested()
                 }
             }
 

@@ -8,6 +8,7 @@ import "Api.js" as Api
 
 PlasmoidItem {
     id: root
+    hideOnWindowDeactivate: !sheet.pickerOpen
 
     // Connection settings live in KConfig (contents/config/main.xml), so they survive a
     // plasmashell restart and can be set by any KDE tool, not only by this sheet.
@@ -87,6 +88,8 @@ PlasmoidItem {
     property string updateNotes: ""
     property string updatePublished: ""
     property bool updateNotesLoading: false
+    // A manual or daily check is in flight; the Settings card shows a spinner for it.
+    property bool updateChecking: false
     property string updateNotesError: ""
     property int supervisorAttempts: 0
     readonly property int supervisorInterval: Math.min(60000,
@@ -204,11 +207,13 @@ PlasmoidItem {
         if (!force && now - (Plasmoid.configuration.updateCheckedAt || 0) < 86400)
             return
         var xhr = new XMLHttpRequest()
+        updateChecking = true
         // No custom headers: the widget does not need them and they would only add preflight noise.
         xhr.open("GET", "https://api.github.com/repos/motangpuar/kde-widget-rss-reader/releases/latest")
         xhr.onreadystatechange = function () {
             if (xhr.readyState !== XMLHttpRequest.DONE)
                 return
+            updateChecking = false
             if (xhr.status !== 200)
                 return
             var data = null
@@ -312,17 +317,84 @@ PlasmoidItem {
     // reports the window in the strip. Detection uses the process, so a crash or a killed window
     // clears the state without any handshake.
     readonly property string windowedPattern: "^plasmawindowed io\\.github\\.infidel\\.newscurator$"
+    // Which process hosts this QML. plasmawindowed hosts the window instance, plasmashell the
+    // panel one. Without this the window instance sees its own process in the probe and hides its
+    // own list after the first navigation.
+    readonly property bool windowedInstance: {
+        var args = Qt.application.arguments || []
+        for (var i = 0; i < args.length; ++i) {
+            if (String(args[i]).indexOf("plasmawindowed") >= 0)
+                return true
+        }
+        return false
+    }
     property bool windowedActive: false
+    property bool windowedPending: false
+    // The window instance applies the handover state once, after the backend answers: at
+    // Component.onCompleted the channel port is still unknown in socket mode.
+    property bool windowStateApplied: false
+    // Star toggles applied locally before the server answers; cleared when fresh rows arrive.
+    property var starOverrides: ({})
+    // Ids the server reports as starred. Merged under the local overrides so a star set in the
+    // window instance, in the reader, or by another client shows up without reloading the rows.
+    property var serverStars: ({})
+
+    // What the window should show: the same filter, and the article if the reader is open.
+    function windowSnapshot() {
+        return {
+            "view": view,
+            "feed": selectedFeedId,
+            "folder": selectedFolder,
+            "item": readerOpen ? currentItemId : 0
+        }
+    }
 
     function openWindowed() {
         if (windowedActive) {
             showNotice(i18n("Already open in a window"))
             return
         }
-        windowDataSource.connectSource("setsid plasmawindowed io.github.infidel.newscurator "
-                                       + ">/dev/null 2>&1 &")
-        showNotice(i18n("Opening in a window…"))
-        windowedCheck.restart()
+        windowedPending = true
+        // Hand the state over first: the window instance asks for it as soon as it loads. A failed
+        // post still opens the window, just on the defaults.
+        var snapshot = windowSnapshot()
+        Api.request("POST", "/api/window-state", snapshot, function (status) {
+            windowDataSource.connectSource("setsid plasmawindowed io.github.infidel.newscurator "
+                                           + ">/dev/null 2>&1 &")
+            showNotice(i18n("Opening in a window…"))
+            windowedCheck.restart()
+            // The article now lives in the window; the panel returns to the clean display.
+            if (readerOpen)
+                readerOpen = false
+        })
+    }
+
+    // The panel copy never keeps the reader on screen while a window runs: the reader belongs to
+    // the window, and the panel shows the "window mode" block instead.
+    onWindowedActiveChanged: {
+        if (windowedActive && !windowedInstance && readerOpen) {
+            readerOpen = false
+            console.info("newscurator windowed: reader closed in the panel")
+        }
+    }
+
+    // Runs once, only in the window instance.
+    function applyWindowState() {
+        Api.request("GET", "/api/window-state", null, function (status, data) {
+            var state = (status === 200 && data) ? (data.state || {}) : {}
+            if (state.view === "starred" || state.view === "all" || state.view === "unread")
+                view = state.view
+            selectedFeedId = Number(state.feed || 0)
+            selectedFolder = state.folder || ""
+            if (Number(state.item || 0) > 0)
+                currentItemId = Number(state.item)
+            console.info("newscurator window state:", JSON.stringify(state))
+            loadItems(true)
+            if (Number(state.item || 0) > 0) {
+                console.info("newscurator window opens item", Number(state.item))
+                openItem(Number(state.item))
+            }
+        })
     }
 
     function closeWindowed() {
@@ -480,7 +552,9 @@ PlasmoidItem {
         onNewData: (sourceName, data) => {
             var out = String((data && data["stdout"]) || "").trim()
             if (sourceName.indexOf("pgrep") === 0) {
-                var active = out.length > 0 && out !== "0"
+                var active = !root.windowedInstance && out.length > 0 && out !== "0"
+                if (active)
+                    root.windowedPending = false
                 if (active !== root.windowedActive) {
                     root.windowedActive = active
                     console.info("newscurator windowed:", active)
@@ -497,7 +571,7 @@ PlasmoidItem {
         id: windowedProbe
         interval: root.windowedActive ? 5000 : 15000
         repeat: true
-        running: true
+        running: !root.windowedInstance
         onTriggered: root.checkWindowed()
     }
 
@@ -506,6 +580,15 @@ PlasmoidItem {
         interval: 1500
         repeat: false
         onTriggered: root.checkWindowed()
+    }
+
+    // Give up on the pending spinner if the window never appears (plasmawindowed missing).
+    Timer {
+        id: windowedPendingTimeout
+        interval: 8000
+        repeat: false
+        running: root.windowedPending
+        onTriggered: root.windowedPending = false
     }
 
     // Detection, not recovery: the 60 s sync is too slow to notice an OOM kill, and the supervisor
@@ -517,9 +600,18 @@ PlasmoidItem {
         repeat: true
         running: root.backendUp
         onTriggered: {
-            Api.request("GET", "/api/health", null, function (status, data) {
-                if (status === 200 && data && data.ok)
+            // /api/state instead of /api/health: same liveness answer, plus counts and the starred
+            // ids, so a star toggled in another instance lands here within one poll.
+            Api.request("GET", "/api/state", null, function (status, data) {
+                if (status === 200 && data) {
+                    root.counts = data.counts || root.counts
+                    var stars = {}
+                    var ids = data.stars || []
+                    for (var si = 0; si < ids.length; ++si)
+                        stars[String(ids[si])] = true
+                    root.serverStars = stars
                     return
+                }
                 root.fail(status)
                 // The port may have changed under us (another client restarted the daemon).
                 // bootstrap answers /api/health first, so this adopts the live daemon and reports
@@ -601,9 +693,18 @@ PlasmoidItem {
                 statusMessage = ""
                 supervisorAttempts = 0
                 backendRetry.stop()
+                if (root.windowedInstance && !root.windowStateApplied) {
+                    root.windowStateApplied = true
+                    root.applyWindowState()
+                }
                 feeds = data.feeds || []
                 folders = data.folders || []
                 counts = data.counts || root.counts
+                var stars = {}
+                var ids = data.stars || []
+                for (var si = 0; si < ids.length; ++si)
+                    stars[String(ids[si])] = true
+                serverStars = stars
                 exportDir = data.export_dir || root.exportDir
                 serverPrefs = data.prefs || root.serverPrefs
                 refreshRunning = !!(data.refresh && data.refresh.running)
@@ -661,6 +762,8 @@ PlasmoidItem {
             }
             backendUp = true
             totalItems = data.total || 0
+            // Server data is authoritative again: local star overrides have served their purpose.
+            reconcileStarOverrides(data.items || [])
             if (reset === false && query === shownQuery)
                 items = items.concat(data.items || [])
             else {
@@ -750,24 +853,58 @@ PlasmoidItem {
         })
     }
 
+    // One place that moves the star state for the list row and the open article. `article` is a
+    // plain JS object, so it is republished as a copy: mutating it in place never re-evaluates the
+    // bindings in ReaderView.
+    // Drop an override once the server agrees with it (the arriving rows carry the state), keep it
+    // while a request may still be in flight, and give up after 15 s so a failed write cannot pin a
+    // wrong star forever.
+    function reconcileStarOverrides(rows) {
+        var keys = Object.keys(starOverrides)
+        if (keys.length === 0)
+            return
+        var server = {}
+        for (var i = 0; i < rows.length; ++i)
+            server[String(rows[i].id)] = rows[i].starred === 1
+        var next = {}
+        var now = Date.now()
+        for (var k = 0; k < keys.length; ++k) {
+            var key = keys[k]
+            var entry = starOverrides[key]
+            if (now - entry.at > 15000)
+                continue
+            if (server[key] !== undefined && server[key] === entry.value)
+                continue
+            next[key] = entry
+        }
+        starOverrides = next
+    }
+
+    function applyStar(id, value) {
+        // List rows read the override map; the model is untouched, so no delegate is rebuilt and
+        // the scroll position cannot move.
+        var overrides = {}
+        for (var key in starOverrides)
+            overrides[key] = starOverrides[key]
+        overrides[String(id)] = { "value": value === 1, "at": Date.now() }
+        starOverrides = overrides
+        if (article && article.id === id) {
+            var next = {}
+            for (var key in article)
+                next[key] = article[key]
+            next.starred = value
+            article = next
+        }
+    }
+
     function toggleStar(id, starred) {
+        // Optimistic: the row and the reader repaint on the click, the request reconciles after.
+        applyStar(id, starred ? 0 : 1)
         Api.request("POST", "/api/item", { "id": id, "starred": !starred }, function (status, data) {
-            if (status !== 200)
+            if (status !== 200) {
+                applyStar(id, starred ? 1 : 0)
+                showNotice(i18n("Could not update the star"))
                 return
-            var copy = items.slice()
-            for (var i = 0; i < copy.length; ++i) {
-                if (copy[i].id === id)
-                    copy[i].starred = starred ? 0 : 1
-            }
-            items = copy
-            // `article` is a plain JS object: mutating it in place never re-evaluates the
-            // bindings in ReaderView, so publish a fresh copy to repaint the star.
-            if (article && article.id === id) {
-                var next = {}
-                for (var key in article)
-                    next[key] = article[key]
-                next.starred = starred ? 0 : 1
-                article = next
             }
             refreshCounts()
         })
@@ -1065,6 +1202,7 @@ PlasmoidItem {
                 visible: !root.readerOpen
                 textScale: (root.prefs.list_scale || 100) / 100
                 items: root.items
+                starOverrides: root.starOverrides
                 total: root.totalItems
                 currentItemId: root.currentItemId
                 view: root.view
@@ -1072,9 +1210,13 @@ PlasmoidItem {
                 refreshRunning: root.refreshRunning
                 searchText: root.searchText
                 backendUp: root.backendUp
+                serverStars: root.serverStars
                 backendEverUp: root.backendEverUp
                 backendStopped: root.backendStoppedByUser
                 windowedActive: root.windowedActive
+                windowedHost: root.windowedInstance
+                windowedPending: root.windowedPending
+                backendRetrying: !root.backendUp && !root.backendStoppedByUser
                 updateVersion: root.updateVersion
                 statusMessage: root.statusMessage
                 selectionTitle: root.selectedTitle()
@@ -1132,6 +1274,8 @@ PlasmoidItem {
                 onStarToggled: (id, starred) => root.toggleStar(id, starred)
                 onOpenExternal: (url) => Qt.openUrlExternally(url)
                 onReextractRequested: root.reextractCurrent()
+                windowedHost: root.windowedInstance
+                onOpenWindowRequested: root.openWindowed()
                 onPrefsEdited: (values) => root.setPrefs(values)
                 onFontScaleChanged: (delta) => root.setPref("font_scale",
                     Math.max(80, Math.min(170, root.fontScale + delta)))
@@ -1189,6 +1333,7 @@ PlasmoidItem {
             }
             onUpdateCheckRequested: root.checkForUpdate(true)
             onUpdateDetailsRequested: root.showUpdate()
+            updateChecking: root.updateChecking
             iconsRunning: root.iconsRunning
             iconsDone: root.iconsDone
             iconsTotal: root.iconsTotal

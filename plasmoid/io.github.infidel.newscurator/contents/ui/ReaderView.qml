@@ -10,6 +10,40 @@ Item {
     id: reader
 
     property var article: null
+    // The window instance is already the window: no second one from here.
+    property bool windowedHost: false
+
+    // Same derivation as the list, so the two toggles look identical.
+    readonly property color starAccent: {
+        var c = Kirigami.Theme.highlightColor
+        var t = Kirigami.Theme.textColor
+        var lightTheme = (0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b) < 0.5
+        return lightTheme ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
+    }
+    // The article id currently laid out, and the scroll offset that belongs to it. Replacing the
+    // article object with a copy (star toggle, mark read) rebuilds the block column, so the offset
+    // is restored instead of snapping to the top.
+    property int shownArticleId: 0
+    property real savedScrollY: 0
+
+    onArticleChanged: {
+        if (!article) {
+            shownArticleId = 0
+            savedScrollY = 0
+            return
+        }
+        if (article.id === shownArticleId) {
+            var target = savedScrollY
+            Qt.callLater(function () {
+                flick.contentY = Math.max(0, Math.min(target,
+                                                     flick.contentHeight - flick.height))
+            })
+            return
+        }
+        shownArticleId = article.id
+        savedScrollY = 0
+        Qt.callLater(function () { flick.contentY = 0 })
+    }
     property int lastItemId: 0
     property color readBg: Kirigami.Theme.backgroundColor
     property color readFg: Kirigami.Theme.textColor
@@ -31,6 +65,7 @@ Item {
     signal starToggled(int id, bool starred)
     signal openExternal(string url)
     signal reextractRequested()
+    signal openWindowRequested()
     signal fontScaleChanged(int delta)
     signal prefsEdited(var values)
 
@@ -112,8 +147,15 @@ Item {
             }
 
             PlasmaComponents3.ToolButton {
-                icon.name: reader.article && reader.article.starred === 1 ? "rating" : "rating-unrated"
                 display: AbstractButton.IconOnly
+                contentItem: Text {
+                    readonly property bool on: !!reader.article && reader.article.starred === 1
+                    text: on ? "\u2605" : "\u2606"
+                    color: on ? reader.starAccent : reader.readFg
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.05)
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
                 enabled: !!reader.article
                 onClicked: reader.starToggled(reader.article.id, reader.article.starred === 1)
                 PlasmaComponents3.ToolTip { text: i18n("Toggle star") }
@@ -253,6 +295,14 @@ Item {
             }
 
             PlasmaComponents3.ToolButton {
+                visible: !reader.windowedHost
+                icon.name: "window-new"
+                display: AbstractButton.IconOnly
+                onClicked: reader.openWindowRequested()
+                PlasmaComponents3.ToolTip { text: i18n("Open in a window") }
+            }
+
+            PlasmaComponents3.ToolButton {
                 icon.name: "internet-services"
                 display: AbstractButton.IconOnly
                 enabled: !!reader.article && !!reader.article.url
@@ -282,6 +332,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            onContentYChanged: reader.savedScrollY = contentY
 
             ColumnLayout {
                 id: contentColumn
@@ -360,8 +411,20 @@ Item {
 
     PlasmaComponents3.BusyIndicator {
         anchors.centerIn: parent
+        anchors.verticalCenterOffset: -Kirigami.Units.gridUnit
         visible: reader.lastItemId > 0 && !reader.article
         running: visible
+    }
+
+    Text {
+        anchors.top: parent.verticalCenter
+        anchors.topMargin: Kirigami.Units.gridUnit * 0.4
+        anchors.horizontalCenter: parent.horizontalCenter
+        // Extraction fetches the page, so this wait is legitimately long on a cold link.
+        visible: reader.lastItemId > 0 && !reader.article
+        text: i18n("Loading article…")
+        color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.6)
+        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
     }
 
     // ------------------------------------------------------------- block types
@@ -399,10 +462,11 @@ Item {
 
         Rectangle {
             width: parent.width
-            implicitHeight: imageItem.status === Image.Ready && imageItem.implicitWidth > 0
-                            ? Math.min(parent.width * imageItem.implicitHeight / imageItem.implicitWidth,
-                                       Kirigami.Units.gridUnit * 30)
-                            : Math.round(parent.width * 0.45)
+            // A fixed band. Computing the height from the loaded image resized the column while the
+            // reader was scrolled, which moved every paragraph below it and made the scroll bar
+            // jump. The image fits inside the band with letterboxing instead.
+            implicitHeight: Math.min(Math.round(parent.width * 0.56),
+                                     Kirigami.Units.gridUnit * 30)
             color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.07)
             radius: Kirigami.Units.smallSpacing / 2
             clip: true

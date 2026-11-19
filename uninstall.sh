@@ -76,6 +76,8 @@ if command -v kpackagetool6 >/dev/null 2>&1; then
     log "applet removed"
 fi
 
+rm -f "$HOME/.local/share/applications/io.github.infidel.newscurator.desktop"
+rm -f "$HOME/.local/share/applications/org.kde.plasmawindowed.desktop"
 rm -f "$ICON_DIR/newscurator.svg" "$ICON_DIR/newscurator-symbolic.svg"
 rm -rf "$APP_DIR/app"
 rm -f "$RUNTIME_DIR/knewsd.lock" "$RUNTIME_DIR/knewsd.sock"

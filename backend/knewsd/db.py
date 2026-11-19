@@ -213,6 +213,11 @@ class Store:
                 )
             self.db.commit()
 
+    def starred_ids(self) -> list[int]:
+        with self._lock:
+            return [row[0] for row in self.db.execute(
+                "SELECT id FROM items WHERE starred = 1 ORDER BY id")]
+
     def items(
         self,
         feed_id: int | None = None,
