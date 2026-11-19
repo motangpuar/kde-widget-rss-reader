@@ -10,6 +10,10 @@ PlasmoidItem {
     id: root
     hideOnWindowDeactivate: !sheet.pickerOpen
 
+    // Global Spinner connector
+    property bool spinnerLoading: false
+
+
     // Connection settings live in KConfig (contents/config/main.xml), so they survive a
     // plasmashell restart and can be set by any KDE tool, not only by this sheet.
     readonly property int configuredPort: Plasmoid.configuration.port || 8770
@@ -1249,6 +1253,8 @@ PlasmoidItem {
                 onUpdateSkipRequested: root.skipUpdate()
                 onWindowedRequested: root.openWindowed()
                 onWindowedCloseRequested: root.closeWindowed()
+                // Global Spinner
+                spinnerLoading: root.spinnerLoading
             }
 
             ReaderView {
@@ -1365,6 +1371,8 @@ PlasmoidItem {
                 else
                     root.showNotice(i18n("Added %1, %2 failed", added, failed))
             }
+            onSpinnerRequested: (on) => root.spinnerLoading = on
+
         }
 
         // One explicit confirmation for the destructive sweep instead of a timing window.

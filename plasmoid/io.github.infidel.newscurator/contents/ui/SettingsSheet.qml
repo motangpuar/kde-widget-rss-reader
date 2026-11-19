@@ -306,12 +306,15 @@ Item {
                 return
             }
             sheet.opmlStatus = i18n("Importing OPML...")
-            showNotice(i18n("Importing OPML..."))
+            //showNotice(i18n("Importing OPML..."))
             sheet.importOpml(text)
         }
     }
     
+    signal spinnerRequested(bool on)
+
     function loadOpmlFile(url) {
+        spinnerRequested(true)
         var path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
         sheet.opmlStatus = i18n("Reading %1", path)
         exec.connectSource("cat '" + path.replace(/'/g, "'\\''") + "'")

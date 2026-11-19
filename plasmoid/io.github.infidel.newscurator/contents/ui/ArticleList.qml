@@ -8,6 +8,9 @@ import "Api.js" as Api
 Item {
     id: listRoot
 
+    // Global Spinner State
+    property bool spinnerLoading: false
+
     property var items: []
     property int total: 0
     property int currentItemId: 0
@@ -426,6 +429,17 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
+                // Global Spinner to be used by others
+                PlasmaComponents3.BusyIndicator {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: Kirigami.Units.smallSpacing
+                    visible: loading || spinnerLoading
+                    running: loading || spinnerLoading
+                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                    implicitHeight: implicitWidth
+                }
+
                 // One icon per action, in a stable order: search, mark read, refresh, add, settings.
                 PlasmaComponents3.ToolButton {
                     icon.name: "edit-find"
@@ -451,16 +465,17 @@ Item {
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
                     onClicked: listRoot.refreshRequested()
+                    visible: !listRoot.refreshRunning
                     PlasmaComponents3.ToolTip {
                         text: listRoot.refreshRunning ? i18n("Refreshing…") : i18n("Refresh feeds")
                     }
-                    PlasmaComponents3.BusyIndicator {
-                        anchors.centerIn: parent
-                        implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.9)
-                        implicitHeight: implicitWidth
-                        running: listRoot.refreshRunning
-                        visible: listRoot.refreshRunning
-                    }
+                }
+                PlasmaComponents3.BusyIndicator {
+                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.9)
+                    implicitHeight: implicitWidth
+                    Layout.alignment: Qt.AlignVCenter
+                    running: visible
+                    visible: listRoot.refreshRunning
                 }
                 PlasmaComponents3.ToolButton {
                     icon.name: "list-add"
