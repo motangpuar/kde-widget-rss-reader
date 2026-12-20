@@ -171,10 +171,11 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
 - 2026-12-20 branch `fix/refresh-and-state-integrity`: starred items exempt from pruning, mark-all
   returns `ids` and accepts `q`, refresh survives an unexpected error, `AutoRefresher` ages feeds on
   the monotonic clock (the old skew delayed the next refresh by the length of every suspend), OPML
-  import in the follow sheet. Still open: offset paging skips unread rows after reads, QML
-  `XMLHttpRequest` has no `timeout` (Qt 6 probe) so `Api.js` never times out, undated items are
-  pruned first, Atom `xhtml` content is dropped, malformed OPML returns 500, `openItem` accepts a
-  late reply for another article. A same-version daemon is not replaced by bootstrap: restart the
+  import in the follow sheet. Second pass: `before` keyset
+  paging, request deadlines in `Api.js` (QML `XMLHttpRequest` has no `timeout`), parallel refresh and
+  OPML import, one transaction per feed, unreferenced image sweep, window probe only while expanded.
+  Still open: `SettingsSheet` ComboBox binding loop, 577 qmllint `unqualified` warnings, no QML
+  tests, accessibility, translations. A same-version daemon is not replaced by bootstrap: restart the
   backend after testing local changes.
 - 2026-11-17 systemd mode tested live for the first time: `./install.sh --systemd` failed first
   because the distrobox re-exec ran *after* the argument loop, so the host instance received an

@@ -97,7 +97,15 @@ the open data-plane item in issue #5.
 it ages the feed on the monotonic clock and restarts at zero when `last_fetch` changes, so a suspend
 or a clock step neither fires a refresh burst nor delays the next refresh.
 
+A refresh runs up to six feeds in parallel. `refresh_feed` writes each feed in one transaction.
+
+QML's `XMLHttpRequest` has no timeout, so `Api.js` keeps a deadline per request and the timers in
+`main.qml` call `Api.expire()`. A request that passes its deadline reports status 0, like a dead
+backend.
+
 ## Storage
+
+At start the daemon deletes cached images older than seven days that no feed, item or article uses.
 
 SQLite in WAL mode at `~/.local/share/knews-curator/curator.db`. Tables: `feeds`, `items`,
 `prefs`. Schema additions run through `Store._migrate()`.

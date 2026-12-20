@@ -22,6 +22,10 @@ Releases before 1.10.0 are described on the
 ### Changed
 
 - The panel list stays empty while a window is open, so the same articles are not shown twice.
+- Feeds refresh in parallel, and an OPML import follows feeds in parallel.
+- Adding a feed downloads it once instead of two or three times.
+- The window check runs only while the popup is open.
+- The backend deletes cached images that nothing uses after seven days.
 - Change load opml load from QML XHR based into executable cat based
 
 ### Fixed
@@ -36,6 +40,14 @@ Releases before 1.10.0 are described on the
 - "Mark everything read" during a search changes only the matching items.
 - A corrupt reply, or a feed removed during its refresh, no longer blocks every later refresh.
 - Background refresh keeps its interval after a suspend.
+- Scrolling no longer skips unread items after some were read.
+- A backend that hangs is detected and restarted instead of freezing the widget.
+- Items without a date get their arrival time instead of vanishing from a full feed.
+- Atom feeds with XHTML content show their text.
+- A slow article no longer replaces the one opened after it.
+- A malformed OPML file reports an error the widget can show.
+- `install.sh`, `uninstall.sh` and `dev-reload.sh` reach the host from a container that has its
+  own `kpackagetool6` or a stub `distrobox-host-exec`.
 - The popup stays open while a file dialog is open.
 - The spinner stops after a failed feed add or OPML import, and the follow sheet shows why a feed
   failed its check.
