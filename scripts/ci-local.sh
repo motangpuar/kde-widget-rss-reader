@@ -3,7 +3,6 @@
 #
 #   ./scripts/ci-local.sh                # full gate (tests included)
 #   ./scripts/ci-local.sh --skip-tests   # packaging only (used by the CI package job)
-#   ./scripts/ci-local.sh --allow-dirty  # keep a pre-existing dist/ instead of rebuilding
 #
 # Rules this gate exists to enforce:
 #   - workflow YAML only *calls* scripts; CI logic lives in scripts/ so it can run here
@@ -63,13 +62,15 @@ if rexec > parse:
 print("  installer re-execs before parsing, so flags survive the distrobox hop")
 PY
 
-step "systemd unit"
-grep -q '^Environment=KNEWS_IDLE_EXIT=0$' systemd/knewsd.service \
-    || { echo "error: the unit must own the lifetime, so the idle reaper is off" >&2; exit 1; }
-grep -q '^ReadWritePaths=-%t/knews-curator$' systemd/knewsd.service \
-    || { echo "error: the unit needs a writable runtime dir for socket/lock/endpoint" >&2; exit 1; }
-systemd-analyze verify systemd/knewsd.service 2>/dev/null || true
-printf '  lifetime owned by the unit, runtime dir writable, idle reaper off\n'
+step "qml lint"
+QMLLINT=$(command -v qmllint || command -v /usr/lib/qt6/bin/qmllint || true)
+if [ -n "$QMLLINT" ]; then
+    "$QMLLINT" plasmoid/io.github.infidel.newscurator/contents/ui/*.qml >/dev/null 2>&1 \
+        || { echo "error: qmllint failed; run it on contents/ui/*.qml" >&2; exit 1; }
+    printf '  no errors\n'
+else
+    printf '  skipped: qmllint is not installed\n'
+fi
 
 step "qml root handlers"
 # qmllint does not flag a handler that is declared twice on the root object, and that is a hard

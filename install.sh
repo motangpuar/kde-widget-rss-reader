@@ -24,8 +24,14 @@ SYSTEMD=0
 # Plasma tooling lives in the host session, not in a distrobox container. Re-exec *before* the
 # arguments are consumed: parsing here and forwarding "$@" afterwards handed the host instance an
 # empty argument list, so --systemd was silently ignored.
-if ! command -v kpackagetool6 >/dev/null 2>&1 && command -v distrobox-host-exec >/dev/null 2>&1; then
-    exec distrobox-host-exec bash "$PROJECT_DIR/install.sh" "$@"
+# A container can have its own kpackagetool6, which installs into the container's home.
+if [ -e /run/.containerenv ] || ! command -v kpackagetool6 >/dev/null 2>&1; then
+    # Some containers replace distrobox-host-exec with a stub that exits 0 and runs nothing.
+    if [ "$(distrobox-host-exec echo ok 2>/dev/null | tr -d '\r')" = ok ]; then
+        exec distrobox-host-exec bash "$PROJECT_DIR/install.sh" "$@"
+    elif command -v host-spawn >/dev/null 2>&1; then
+        exec host-spawn -no-pty bash "$PROJECT_DIR/install.sh" "$@"
+    fi
 fi
 
 while [ $# -gt 0 ]; do

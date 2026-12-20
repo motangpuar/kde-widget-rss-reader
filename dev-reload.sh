@@ -4,8 +4,16 @@ set -euo pipefail
 PROJECT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 PLASMOID_ID="io.github.infidel.newscurator"
 
-if ! command -v kpackagetool6 >/dev/null 2>&1 && command -v distrobox-host-exec >/dev/null 2>&1; then
-    exec distrobox-host-exec bash "$PROJECT_DIR/dev-reload.sh" "$@"
+# A container can have its own kpackagetool6, which installs into the container's home.
+if [ -e /run/.containerenv ] || ! command -v kpackagetool6 >/dev/null 2>&1; then
+    # Some containers replace distrobox-host-exec with a stub that exits 0 and runs nothing.
+    if [ "$(distrobox-host-exec echo ok 2>/dev/null | tr -d '\r')" = ok ]; then
+        exec distrobox-host-exec bash "$PROJECT_DIR/dev-reload.sh" "$@"
+    elif command -v host-spawn >/dev/null 2>&1; then
+        exec host-spawn -no-pty bash "$PROJECT_DIR/dev-reload.sh" "$@"
+    fi
+    echo "error: kpackagetool6 not found and the host is not reachable; run this on the host" >&2
+    exit 1
 fi
 
 kpackagetool6 --type Plasma/Applet --upgrade "$PROJECT_DIR/plasmoid/$PLASMOID_ID" >/dev/null 2>&1 \
