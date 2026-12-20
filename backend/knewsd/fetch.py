@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import http.client
 import json
 import re
 import time
@@ -42,7 +43,7 @@ def _decode_body(raw: bytes, encoding: str) -> bytes:
                 return zlib.decompress(raw, -zlib.MAX_WBITS)
         if "br" in encoding:  # no brotli in stdlib; ask for identity instead
             return raw
-    except OSError:
+    except (OSError, EOFError, zlib.error):  # corrupt or truncated body
         return raw
     return raw
 
@@ -65,8 +66,8 @@ def http_get(
         headers["If-None-Match"] = etag
     if last_modified:
         headers["If-Modified-Since"] = last_modified
-    request = urllib.request.Request(url, headers=headers)
     try:
+        request = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read(max_bytes + 1)
             body = _decode_body(raw[:max_bytes], response.headers.get("Content-Encoding", ""))
@@ -80,7 +81,7 @@ def http_get(
         if exc.code == 304:
             return {"status": 304, "body": b"", "headers": {}, "url": url}
         raise FetchError(f"HTTP {exc.code} for {url}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise FetchError(f"{exc}") from exc
 
 

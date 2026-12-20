@@ -90,15 +90,31 @@ class RefreshManager:
 
     def _run(self, feeds: list[dict[str, Any]]) -> None:
         with self._lock:
-            max_items = int(self.store.prefs().get("max_items_per_feed", 300))
-            for feed in feeds:
-                result = fetchmod.refresh_feed(self.store, feed, max_items)
-                self.state["done"] += 1
-                self.state["new"] += int(result.get("new") or 0)
-                if not result.get("ok"):
-                    self.state["errors"].append(f"{result['feed']}: {result.get('error')}")
-            self.state["running"] = False
-            self.state["finished"] = time.time()
+            try:
+                max_items = int(self.store.prefs().get("max_items_per_feed", 300))
+                for feed in feeds:
+                    result = self._refresh_one(feed, max_items)
+                    self.state["done"] += 1
+                    self.state["new"] += int(result.get("new") or 0)
+                    if not result.get("ok"):
+                        self.state["errors"].append(f"{result['feed']}: {result.get('error')}")
+            finally:
+                # A flag left True blocks every later refresh until the daemon restarts.
+                self.state["running"] = False
+                self.state["finished"] = time.time()
+
+    def _refresh_one(self, feed: dict[str, Any], max_items: int) -> dict[str, Any]:
+        """Refresh one feed; an unexpected error is that feed's result, not the run's end."""
+        name = feed["title"] or feed["url"]
+        try:
+            return fetchmod.refresh_feed(self.store, feed, max_items)
+        except Exception as exc:  # noqa: BLE001 - one bad feed must not stop the others
+            if self.store.feed(feed["id"]) is None:
+                return {"feed": name, "ok": True, "new": 0}  # deleted during the refresh
+            error = f"{type(exc).__name__}: {exc}"
+            # Stamp last_fetch too, or the feed stays due and is retried every 30 s.
+            self.store.update_feed(feed["id"], last_fetch=time.time(), last_error=error[:300])
+            return {"feed": name, "ok": False, "error": error}
 
 
 class IconRepair:
@@ -726,14 +742,11 @@ class Handler(BaseHTTPRequestHandler):
 class AutoRefresher(threading.Thread):
     """Background refresh on the configured interval.
 
-    Due-ness is stored as wall clock (``feeds.last_fetch``), but wall clock moves without time
-    passing — suspend, resume, NTP steps. A three hour sleep would therefore make every feed look
-    overdue and fire a full refresh burst on resume. The loop tracks the drift between the
-    monotonic clock and the wall clock and folds it into ``_skew``, so only elapsed *running*
-    time counts.
+    ``feeds.last_fetch`` is wall clock, which moves without time passing: suspend, resume, NTP
+    steps. The loop reads it once, to age a feed it has not seen before. From then on it ages the
+    feed on the monotonic clock and restarts at zero whenever ``last_fetch`` changes, so only
+    elapsed *running* time counts and a clock jump neither triggers nor delays a refresh.
     """
-
-    JUMP_TOLERANCE = 60.0  # seconds of unexplained wall-clock drift that count as a jump
 
     def __init__(self, store: Store, manager: RefreshManager,
                  clock: Callable[[], float] = time.monotonic,
@@ -745,23 +758,24 @@ class AutoRefresher(threading.Thread):
         self.clock = clock
         self.wall = wall
         self._stop = stop or threading.Event()
-        self._mono = clock()
-        self._wall = wall()
-        self._skew = 0.0
-
-    def _observe_clock(self) -> None:
-        mono, wall = self.clock(), self.wall()
-        drift = (wall - self._wall) - (mono - self._mono)
-        if abs(drift) > self.JUMP_TOLERANCE:
-            self._skew += drift
-        self._mono, self._wall = mono, wall
+        # feed id -> (last_fetch, monotonic time at which the feed's age was zero)
+        self._seen: dict[int, tuple[float, float]] = {}
 
     def due(self, feeds: list[dict[str, Any]], minutes: int) -> list[dict[str, Any]]:
-        now = self.wall() - self._skew
-        return [f for f in feeds if now - float(f["last_fetch"] or 0) >= minutes * 60]
+        mono, wall = self.clock(), self.wall()
+        seen: dict[int, tuple[float, float]] = {}
+        for feed in feeds:
+            fetched = float(feed["last_fetch"] or 0)
+            known = self._seen.get(feed["id"])
+            if known is None:
+                known = (fetched, mono - max(0.0, wall - fetched))
+            elif known[0] != fetched:
+                known = (fetched, mono)
+            seen[feed["id"]] = known
+        self._seen = seen
+        return [f for f in feeds if mono - seen[f["id"]][1] >= minutes * 60]
 
     def poll(self) -> None:
-        self._observe_clock()
         minutes = int(self.store.prefs().get("refresh_minutes", 30) or 0)
         if minutes <= 0 or self.manager.state["running"]:
             return
