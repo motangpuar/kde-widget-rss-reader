@@ -70,6 +70,8 @@ class Store:
         cols = {row[1] for row in self.db.execute("PRAGMA table_info(feeds)")}
         if "icon" not in cols:
             self.db.execute("ALTER TABLE feeds ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
+        # Undated items were stored as 0 before 1.11, which sorted them last and pruned them first.
+        self.db.execute("UPDATE items SET published = fetched WHERE published <= 0")
 
     # ---------------------------------------------------------------- prefs
     def prefs(self) -> dict[str, Any]:
@@ -176,51 +178,69 @@ class Store:
         return {int(r["feed_id"]): int(r["n"]) for r in rows}
 
     # ---------------------------------------------------------------- items
-    def upsert_item(self, feed_id: int, item: dict[str, Any], max_items: int) -> None:
+    def upsert_items(self, feed_id: int, entries: list[dict[str, Any]], max_items: int) -> int:
+        """Store one feed's entries in a single transaction; return how many are new.
+
+        An entry without a date gets its arrival time, in feed order, so it sorts and prunes like
+        a dated one. Later refreshes keep that first time.
+        """
         now = time.time()
+        rows = []
+        for index, item in enumerate(entries):
+            dated = float(item.get("published") or 0)
+            rows.append({
+                "feed_id": feed_id, "guid": item["guid"], "now": now,
+                "published": dated if dated > 0 else now - index, "dated": dated > 0,
+                **{key: item.get(key, "") for key in
+                   ("url", "title", "author", "summary", "content", "image")},
+            })
+        if max_items > 0:
+            # Entries past the limit would be inserted, pruned and re-inserted on every refresh.
+            rows = sorted(rows, key=lambda row: -row["published"])[:max_items]
         with self._lock:
             try:
-                self._upsert_row(feed_id, item, now)
-            except sqlite3.IntegrityError:
-                # The feed was deleted while its refresh was running.
-                self.db.rollback()
-                raise
-            if max_items > 0:
-                # Starred items are exempt: the user kept them on purpose.
-                self.db.execute(
-                    """DELETE FROM items WHERE feed_id = ? AND starred = 0 AND id NOT IN (
-                           SELECT id FROM items WHERE feed_id = ?
-                           ORDER BY published DESC, id DESC LIMIT ?)""",
-                    (feed_id, feed_id, max_items),
+                before = self._guids(feed_id)
+                self.db.executemany(
+                    """INSERT INTO items (feed_id, guid, url, title, author, summary, content,
+                                          published, fetched, image)
+                       VALUES (:feed_id, :guid, :url, :title, :author, :summary, :content,
+                               :published, :now, :image)
+                       ON CONFLICT(feed_id, guid) DO UPDATE SET
+                           url = excluded.url,
+                           title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE items.title END,
+                           author = CASE WHEN excluded.author <> '' THEN excluded.author ELSE items.author END,
+                           summary = CASE WHEN excluded.summary <> '' THEN excluded.summary ELSE items.summary END,
+                           content = CASE WHEN excluded.content <> '' THEN excluded.content ELSE items.content END,
+                           image = CASE WHEN excluded.image <> '' THEN excluded.image ELSE items.image END,
+                           published = CASE WHEN :dated THEN excluded.published ELSE items.published END""",
+                    rows,
                 )
-            self.db.commit()
+                if max_items > 0:
+                    # Starred items are exempt: the user kept them on purpose.
+                    self.db.execute(
+                        """DELETE FROM items WHERE feed_id = ? AND starred = 0 AND id NOT IN (
+                               SELECT id FROM items WHERE feed_id = ?
+                               ORDER BY published DESC, id DESC LIMIT ?)""",
+                        (feed_id, feed_id, max_items),
+                    )
+                added = len(self._guids(feed_id) - before)
+                self.db.commit()
+            except Exception:
+                self.db.rollback()  # for example: the feed was deleted during its refresh
+                raise
+        return added
 
-    def _upsert_row(self, feed_id: int, item: dict[str, Any], now: float) -> None:
-        self.db.execute(
-            """INSERT INTO items (feed_id, guid, url, title, author, summary, content,
-                                  published, fetched, image)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(feed_id, guid) DO UPDATE SET
-                   url = excluded.url,
-                   title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE items.title END,
-                   author = CASE WHEN excluded.author <> '' THEN excluded.author ELSE items.author END,
-                   summary = CASE WHEN excluded.summary <> '' THEN excluded.summary ELSE items.summary END,
-                   content = CASE WHEN excluded.content <> '' THEN excluded.content ELSE items.content END,
-                   image = CASE WHEN excluded.image <> '' THEN excluded.image ELSE items.image END,
-                   published = CASE WHEN excluded.published > 0 THEN excluded.published ELSE items.published END""",
-            (
-                feed_id,
-                item["guid"],
-                item.get("url", ""),
-                item.get("title", ""),
-                item.get("author", ""),
-                item.get("summary", ""),
-                item.get("content", ""),
-                float(item.get("published") or 0),
-                now,
-                item.get("image", ""),
-            ),
-        )
+    def _guids(self, feed_id: int) -> set[str]:
+        return {row[0] for row in self.db.execute(
+            "SELECT guid FROM items WHERE feed_id = ?", (feed_id,))}
+
+    def image_refs(self) -> list[str]:
+        """Every stored string that can name a cached image: icons, item images, article blocks."""
+        with self._lock:
+            return [row[0] for row in self.db.execute(
+                "SELECT icon FROM feeds WHERE icon <> '' "
+                "UNION ALL SELECT image FROM items WHERE image <> '' "
+                "UNION ALL SELECT blocks FROM items WHERE blocks IS NOT NULL")]
 
     def starred_ids(self) -> list[int]:
         with self._lock:
@@ -235,7 +255,13 @@ class Store:
         query: str = "",
         limit: int = 100,
         offset: int = 0,
+        before: tuple[float, int] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
+        """One page of items, newest first, plus the size of the whole view.
+
+        ``before`` is the (published, id) of the last row a client holds. Unlike ``offset`` it
+        stays correct when rows leave the view between two pages, which reading an item does.
+        """
         where: list[str] = []
         params: list[Any] = []
         if feed_id:
@@ -259,6 +285,10 @@ class Store:
         )
         with self._lock:
             total = int(self.db.execute("SELECT COUNT(*) " + base, params).fetchone()[0])
+            if before:
+                base += (("AND " if where else "WHERE ")
+                         + "(i.published < ? OR (i.published = ? AND i.id < ?)) ")
+                params.extend([before[0], before[0], before[1]])
             rows = self.db.execute(
                 "SELECT i.id, i.feed_id, i.url, i.title, i.author, i.summary, i.published, "
                 "i.read, i.starred, i.image, f.title AS feed_title, f.folder AS folder "

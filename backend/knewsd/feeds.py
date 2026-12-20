@@ -33,6 +33,15 @@ def text_of(node: ET.Element | None) -> str:
     return "".join(node.itertext()).strip()
 
 
+def _inner_html(node: ET.Element) -> str:
+    """Markup inside an Atom ``type="xhtml"`` construct, which holds elements instead of text."""
+    for child in node.iter():
+        child.tag = local(child.tag)  # drop the namespace, or tostring() writes html:p
+    parts = [node.text or ""]
+    parts += [ET.tostring(child, encoding="unicode", method="html") for child in node]
+    return "".join(parts).strip()
+
+
 def strip_html(value: str) -> str:
     if not value:
         return ""
@@ -165,9 +174,11 @@ def parse_feed(data: bytes | str, base_url: str = "") -> dict:
         for child in node:
             name = local(child.tag)
             if name in ("encoded", "content"):
-                content = content or (child.text or "").strip()
+                content = content or (_inner_html(child) if child.get("type") == "xhtml"
+                                      else (child.text or "").strip())
             elif name in ("description", "summary"):
-                summary = summary or (child.text or "").strip()
+                summary = summary or (_inner_html(child) if child.get("type") == "xhtml"
+                                      else (child.text or "").strip())
         if not content:
             content = summary
         title_ = text_of(next((c for c in node if local(c.tag) == "title"), None))
@@ -275,7 +286,10 @@ def discover_feed_urls(page_html: str, base_url: str) -> list[str]:
 
 def parse_opml(text: str) -> list[dict[str, str]]:
     """Return [{"url","title","folder"}] from an OPML document."""
-    root = ET.fromstring(text)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"not an OPML file: {exc}") from exc
     out: list[dict[str, str]] = []
 
     def walk(node: ET.Element, folder: str) -> None:

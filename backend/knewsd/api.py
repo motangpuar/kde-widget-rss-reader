@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import queue
 import socket
 import socketserver
 import sys
@@ -64,7 +65,9 @@ def save_opml(store: Store, raw_path: str) -> dict[str, Any]:
 
 
 class RefreshManager:
-    """Serialises feed refreshes and exposes progress for UI polling."""
+    """Runs one refresh at a time, several feeds in parallel, with progress for UI polling."""
+
+    WORKERS = 6
 
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -75,33 +78,51 @@ class RefreshManager:
 
     def start(self, feed_id: int | None = None,
               feeds: list[dict[str, Any]] | None = None) -> bool:
-        if self.state["running"]:
-            return False
         if feeds is None:
             feeds = self.store.feeds(enabled_only=True) if feed_id is None else [self.store.feed(feed_id)]
         feeds = [f for f in feeds if f]
         if not feeds:
             return False
-        self.state = {"running": True, "done": 0, "total": len(feeds), "new": 0,
-                      "errors": [], "finished": 0}
+        with self._lock:
+            if self.state["running"]:
+                return False
+            self.state = {"running": True, "done": 0, "total": len(feeds), "new": 0,
+                          "errors": [], "finished": 0}
         self._thread = threading.Thread(target=self._run, args=(feeds,), daemon=True)
         self._thread.start()
         return True
 
     def _run(self, feeds: list[dict[str, Any]]) -> None:
-        with self._lock:
+        try:
+            max_items = int(self.store.prefs().get("max_items_per_feed", 300))
+            jobs: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
+            for feed in feeds:
+                jobs.put(feed)
+            # Plain daemon threads: the interpreter joins ThreadPoolExecutor workers at exit, so a
+            # slow site would hold up the daemon's shutdown.
+            workers = [threading.Thread(target=self._work, args=(jobs, max_items), daemon=True)
+                       for _ in range(min(self.WORKERS, len(feeds)))]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join()
+        finally:
+            # A flag left True blocks every later refresh until the daemon restarts.
+            self.state["finished"] = time.time()
+            self.state["running"] = False
+
+    def _work(self, jobs: queue.SimpleQueue[dict[str, Any]], max_items: int) -> None:
+        while True:
             try:
-                max_items = int(self.store.prefs().get("max_items_per_feed", 300))
-                for feed in feeds:
-                    result = self._refresh_one(feed, max_items)
-                    self.state["done"] += 1
-                    self.state["new"] += int(result.get("new") or 0)
-                    if not result.get("ok"):
-                        self.state["errors"].append(f"{result['feed']}: {result.get('error')}")
-            finally:
-                # A flag left True blocks every later refresh until the daemon restarts.
-                self.state["running"] = False
-                self.state["finished"] = time.time()
+                feed = jobs.get_nowait()
+            except queue.Empty:
+                return
+            result = self._refresh_one(feed, max_items)
+            with self._lock:
+                self.state["done"] += 1
+                self.state["new"] += int(result.get("new") or 0)
+                if not result.get("ok"):
+                    self.state["errors"].append(f"{result['feed']}: {result.get('error')}")
 
     def _refresh_one(self, feed: dict[str, Any], max_items: int) -> dict[str, Any]:
         """Refresh one feed; an unexpected error is that feed's result, not the run's end."""
@@ -247,6 +268,18 @@ class Api:
                 item["title"] = item["title"] or known[item["url"]]
         return results
 
+    def add_feeds(self, entries: list[dict[str, str]]) -> list[dict[str, Any]]:
+        """Follow several addresses in parallel; one result per entry, in order."""
+        def add(entry: dict[str, str]) -> dict[str, Any]:
+            try:
+                return fetchmod.add_feed(self.store, entry["url"], entry.get("folder", ""),
+                                         entry.get("title", ""))
+            except Exception as exc:  # noqa: BLE001 - report per address
+                return {"url": entry["url"], "error": str(exc)}
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return list(pool.map(add, entries))
+
     def item_list(self, query: dict[str, list[str]]) -> dict[str, Any]:
         def one(name: str, default: str = "") -> str:
             return (query.get(name) or [default])[0]
@@ -255,17 +288,21 @@ class Api:
         view = one("view", "unread")
         limit = min(max(int(one("limit", "120") or 120), 1), 400)
         offset = max(int(one("offset", "0") or 0), 0)
+        published, _, last_id = one("before").partition(",")
         rows, total = self.store.items(
             feed_id=int(feed_id) if feed_id else None,
             folder=one("folder") or None,
             view=view,
             query=one("q"),
-            limit=limit,
+            limit=limit + 1,  # one extra row tells whether another page exists
             offset=offset,
+            before=(float(published), int(last_id)) if published else None,
         )
+        more = len(rows) > limit
+        rows = rows[:limit]
         for row in rows:
             row["thumb"] = bool(row.pop("image", ""))
-        return {"items": rows, "total": total, "offset": offset}
+        return {"items": rows, "total": total, "offset": offset, "more": more}
 
     def item_detail(self, query: dict[str, list[str]]) -> dict[str, Any]:
         item_id = int((query.get("id") or ["0"])[0])
@@ -328,6 +365,8 @@ class Runtime:
         self.port = 0
         self.socket = ""
         self.servers: list[ThreadingHTTPServer] = []
+        # One Api for every listener, so refresh and icon jobs have a single progress state.
+        self.api: Api | None = None
         self.stopped = threading.Event()
 
     def touch(self) -> None:
@@ -591,16 +630,11 @@ class Handler(BaseHTTPRequestHandler):
                 urls = body.get("urls")
                 if isinstance(urls, str):
                     urls = [urls]
-                results = []
-                for raw in list(urls or [])[:50]:
-                    url = str(raw or "").strip()
-                    if not url:
-                        continue
-                    try:
-                        feed = fetchmod.add_feed(store, url, folder, "")
-                        results.append({"url": url, "ok": True, "feed": feed})
-                    except Exception as exc:  # noqa: BLE001 - report per url
-                        results.append({"url": url, "ok": False, "error": str(exc)})
+                wanted = [url for raw in list(urls or [])[:50] if (url := str(raw or "").strip())]
+                added = self.api.add_feeds([{"url": url, "folder": folder} for url in wanted])
+                results = [{"url": url, "ok": False, "error": feed["error"]} if "error" in feed
+                           else {"url": url, "ok": True, "feed": feed}
+                           for url, feed in zip(wanted, added)]
                 self._send(200, {"ok": True,
                                  "added": len([r for r in results if r["ok"]]),
                                  "results": results,
@@ -709,13 +743,7 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Timer(0.2, self.runtime.stop).start()
             elif route == "/api/opml":
                 text = str(body.get("opml") or "")
-                added = []
-                for entry in feedmod.parse_opml(text):
-                    try:
-                        added.append(fetchmod.add_feed(store, entry["url"], entry["folder"],
-                                                       entry["title"]))
-                    except fetchmod.FetchError as exc:
-                        added.append({"url": entry["url"], "error": str(exc)})
+                added = self.api.add_feeds(feedmod.parse_opml(text))
                 self._send(200, {"ok": True, "imported": added, "state": self.api.state()})
             elif route == "/api/opml/save":
                 self._send(200, save_opml(store, str(body.get("path") or "")))
@@ -798,7 +826,7 @@ class AutoRefresher(threading.Thread):
 def build_server(store: Store, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
                  runtime: Runtime | None = None) -> ThreadingHTTPServer:
     runtime = runtime or Runtime()
-    api = Api(store)
+    api = runtime.api = runtime.api or Api(store)
     handler = type("BoundHandler", (Handler,), {"api": api, "runtime": runtime})
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -818,7 +846,7 @@ def build_unix_server(store: Store, path: str, runtime: Runtime) -> ThreadingHTT
             target.unlink()
         except OSError:
             pass
-    api = Api(store)
+    api = runtime.api = runtime.api or Api(store)
     handler = type("BoundHandler", (Handler,), {"api": api, "runtime": runtime})
     server = UnixHTTPServer(str(target), handler)
     server.daemon_threads = True
@@ -831,6 +859,7 @@ def build_unix_server(store: Store, path: str, runtime: Runtime) -> ThreadingHTT
     runtime.socket = str(target)
     runtime.servers.append(server)
     return server
+
 
 def serve(store: Store, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
           socket_path: str | None = None, idle_exit: int = DEFAULT_IDLE_EXIT) -> Runtime:
@@ -847,6 +876,10 @@ def serve(store: Store, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
         build_unix_server(store, socket_path, runtime)
     runtime.publish()
     AutoRefresher(store, primary.api.refresh, stop=runtime.stopped).start()  # type: ignore[attr-defined]
+    if store.path == str(config.data_dir() / "curator.db"):
+        # Only the user's own database knows which cached images are still in use.
+        threading.Thread(target=fetchmod.sweep_images, args=(store,), daemon=True,
+                         name="knewsd-sweep").start()
     if runtime.idle_exit:
         IdleWatchdog(runtime).start()
     for server in runtime.servers[1:]:

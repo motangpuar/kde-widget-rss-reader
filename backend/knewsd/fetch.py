@@ -7,10 +7,12 @@ import hashlib
 import http.client
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -93,6 +95,8 @@ _EXT_BY_TYPE = {
     "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico", "image/ico": ".ico",
 }
 
+_CACHE_EXTS = (*dict.fromkeys(_EXT_BY_TYPE.values()), ".cur")
+
 # Small payloads a browser would sniff even when the server lies about the type.
 _SNIFF_MAX_BYTES = 512 * 1024
 
@@ -139,6 +143,10 @@ def normalize_svg(blob: bytes) -> bytes:
     return fixed.encode("utf-8") if fixed != text else blob
 
 
+def _image_key(url: str) -> str:
+    return hashlib.sha1(url.encode("utf-8")).hexdigest()[:20]
+
+
 def cache_image(url: str, timeout: float = 15.0) -> str:
     """Download an image into the cache; return a file:// URI ("" on failure)."""
     if not url or url.startswith("file:"):
@@ -147,9 +155,11 @@ def cache_image(url: str, timeout: float = 15.0) -> str:
     if parsed.scheme not in ("http", "https"):
         return ""
     images = cache_dir() / "images"
-    key = hashlib.sha1(url.encode("utf-8")).hexdigest()[:20]
-    for existing in images.glob(key + ".*"):
-        return existing.as_uri()
+    key = _image_key(url)
+    for ext in _CACHE_EXTS:
+        existing = images / f"{key}{ext}"
+        if existing.exists():
+            return existing.as_uri()
     try:
         request = urllib.request.Request(
             url, headers={"User-Agent": USER_AGENT, "Accept": "image/*,*/*;q=0.5",
@@ -176,12 +186,33 @@ def cache_image(url: str, timeout: float = 15.0) -> str:
     if not declared and not ext:
         return ""
     target = images / f"{key}{ext}"
+    # Rename into place: another thread must never read a half-written file.
+    scratch = images / f".part-{key}-{threading.get_ident()}"
     try:
-        target.write_bytes(blob)
+        scratch.write_bytes(blob)
+        scratch.replace(target)
     except OSError:
         return ""
     return target.as_uri()
 
+
+def sweep_images(store: Store, max_age: float = 7 * 86400) -> int:
+    """Delete cached images that no feed, item or extracted article refers to any more."""
+    keep: set[str] = set()
+    for ref in store.image_refs():
+        keep.update(re.findall(r"[0-9a-f]{20}", ref))
+        if ref.startswith("http"):
+            keep.add(_image_key(ref))
+    cutoff = time.time() - max_age
+    removed = 0
+    for path in (cache_dir() / "images").iterdir():
+        try:
+            if path.name.split(".")[0] not in keep and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 # ------------------------------------------------------------------ discovery
@@ -205,9 +236,12 @@ def discover(address: str, limit: int = 6, timeout: float = 10.0) -> dict[str, A
     url = _normalize_address(address)
     direct_error = ""
     try:
-        response = http_get(url, timeout=timeout)
-        parsed = feedmod.parse_feed(response["body"], response["url"] or url)
-        resolved = response["url"] or url
+        page = http_get(url, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 - every failure becomes one readable message
+        raise FetchError(f"could not reach {url}: {exc}") from exc
+    try:
+        parsed = feedmod.parse_feed(page["body"], page["url"] or url)
+        resolved = page["url"] or url
         return {
             "url": resolved,
             "direct": True,
@@ -218,29 +252,25 @@ def discover(address: str, limit: int = 6, timeout: float = 10.0) -> dict[str, A
     except Exception as exc:  # noqa: BLE001 - fall through to HTML discovery
         direct_error = str(exc)
 
-    try:
-        page = http_get(url, timeout=timeout)
-    except Exception as exc:  # noqa: BLE001
-        raise FetchError(f"could not reach {url}: {exc}") from exc
-
     final = page["url"] or url
     html_text = page["body"].decode("utf-8", "replace")
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
-    for candidate in feedmod.discover_feed_urls(html_text, final):
-        if len(candidates) >= limit:
-            break
-        if candidate in seen:
-            continue
-        seen.add(candidate)
+
+    def load(candidate: str) -> tuple[str, dict[str, Any]] | None:
         try:
             probe = http_get(candidate, timeout=timeout)
-            parsed = feedmod.parse_feed(probe["body"], probe["url"] or candidate)
-        except Exception:  # noqa: BLE001 - try the next candidate
+            return (probe["url"] or candidate,
+                    feedmod.parse_feed(probe["body"], probe["url"] or candidate))
+        except Exception:  # noqa: BLE001 - a guess that is not a feed is normal
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        loaded = list(pool.map(load, feedmod.discover_feed_urls(html_text, final)))
+    for result in loaded:
+        if result is None or result[0] in seen or len(candidates) >= limit:
             continue
-        resolved = probe["url"] or candidate
-        if resolved in seen and resolved != candidate:
-            continue
+        resolved, parsed = result
         seen.add(resolved)
         candidates.append({
             "url": resolved,
@@ -389,10 +419,12 @@ def store_feed_icon(store: Store, feed: dict[str, Any], hint: str = "",
     return uri
 
 # ---------------------------------------------------------------------- feeds
-def refresh_feed(store: Store, feed: dict[str, Any], max_items: int) -> dict[str, Any]:
+def refresh_feed(store: Store, feed: dict[str, Any], max_items: int,
+                 response: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Fetch a feed and store its entries; ``response`` reuses a body the caller just fetched."""
     url = feed["url"]
     try:
-        response = http_get(url, feed.get("etag"), feed.get("last_modified"))
+        response = response or http_get(url, feed.get("etag"), feed.get("last_modified"))
     except FetchError as exc:
         store.update_feed(feed["id"], last_fetch=time.time(), last_error=str(exc)[:300])
         return {"feed": feed["title"] or url, "ok": False, "error": str(exc)}
@@ -410,10 +442,7 @@ def refresh_feed(store: Store, feed: dict[str, Any], max_items: int) -> dict[str
         store.update_feed(feed["id"], last_fetch=time.time(), last_error=f"parse: {exc}"[:300])
         return {"feed": feed["title"] or url, "ok": False, "error": f"parse: {exc}"}
 
-    before = store.counts()["all"]
-    for entry in parsed["entries"]:
-        store.upsert_item(feed["id"], entry, max_items)
-    new = max(0, store.counts()["all"] - before)
+    new = store.upsert_items(feed["id"], parsed["entries"], max_items)
     store.update_feed(
         feed["id"],
         title=feed["title"] or parsed["title"] or urlparse(url).netloc,
@@ -507,31 +536,23 @@ def add_feed(store: Store, url: str, folder: str = "", title: str = "") -> dict[
         raise FetchError("empty url")
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
-    direct_error = ""
+    response = http_get(url)
+    resolved = response["url"] or url
     try:
-        response = http_get(url)
-        parsed = feedmod.parse_feed(response["body"], response["url"] or url)
-        resolved = response["url"] or url
-    except Exception as exc:  # noqa: BLE001 - try discovery next
-        direct_error = str(exc)
-        try:
-            page = http_get(url)
-            html_text = page["body"].decode("utf-8", "replace")
-            candidates = feedmod.discover_feed_urls(html_text, page["url"] or url)
-            parsed = None
-            resolved = url
-            for candidate in candidates:
-                try:
-                    probe = http_get(candidate, timeout=12)
-                    parsed = feedmod.parse_feed(probe["body"], probe["url"] or candidate)
-                    resolved = probe["url"] or candidate
-                    break
-                except Exception:  # noqa: BLE001
-                    continue
-            if parsed is None:
-                raise FetchError(direct_error or "no feed found") from exc
-        except Exception as exc2:  # noqa: BLE001
-            raise FetchError(f"not a feed and discovery failed: {exc2}") from exc2
+        parsed = feedmod.parse_feed(response["body"], resolved)
+    except Exception as exc:  # noqa: BLE001 - an HTML page: look for the feeds it names
+        parsed = None
+        html_text = response["body"].decode("utf-8", "replace")
+        for candidate in feedmod.discover_feed_urls(html_text, resolved):
+            try:
+                response = http_get(candidate, timeout=12)
+                parsed = feedmod.parse_feed(response["body"], response["url"] or candidate)
+                resolved = response["url"] or candidate
+                break
+            except Exception:  # noqa: BLE001 - try the next candidate
+                continue
+        if parsed is None:
+            raise FetchError(f"not a feed and discovery failed: {exc}") from exc
 
     feed_id = store.add_feed(
         resolved,
@@ -545,7 +566,8 @@ def add_feed(store: Store, url: str, folder: str = "", title: str = "") -> dict[
         store_feed_icon(store, feed, parsed.get("icon") or "")
     except Exception:  # noqa: BLE001 - icons are cosmetic
         pass
-    result = refresh_feed(store, feed, int(store.prefs().get("max_items_per_feed", 300)))
+    result = refresh_feed(store, feed, int(store.prefs().get("max_items_per_feed", 300)),
+                          response)
     return {"id": feed_id, "url": resolved, "title": feed["title"], "refresh": result}
 
 

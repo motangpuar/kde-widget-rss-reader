@@ -28,7 +28,7 @@ GET  /api/health              {"ok": true, "version": "1.10.0", "pid": 1234, "tr
                                "port": 39117, "socket": "/run/user/1000/...", "url": "...",
                                "idle_exit": 900, "started": 1794852065}
 GET  /api/state               feeds, folders, counts, prefs, refresh, icons, export_dir, version
-GET  /api/items?view=&feed=&folder=&q=&limit=&offset=
+GET  /api/items?view=&feed=&folder=&q=&limit=&before=&offset=
 GET  /api/item?id=1&read=1    article detail with blocks
 GET  /api/thumb?id=1          cached thumbnail bytes
 GET  /api/refresh/status      background refresh progress
@@ -38,7 +38,9 @@ GET  /api/opml                OPML export
 ```
 
 `view` accepts `unread`, `starred` or `all`. `q` searches titles and article text. `limit`
-defaults to 60.
+defaults to 120, maximum 400. The reply is `{items, total, offset, more}`. For the next page send
+`before=<published>,<id>` of the last row: unlike `offset`, it skips nothing when rows leave the view
+between two pages.
 
 `/api/state` returns the icon repair job under `icons`: `{running, done, total, updated,
 finished}`.

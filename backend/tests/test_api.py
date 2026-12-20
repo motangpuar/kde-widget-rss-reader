@@ -332,10 +332,62 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["changed"], 1)
         self.assertEqual([r["title"] for r in self.store.items()[0]], ["Second post"])
 
+    def test_next_page_survives_reads(self):
+        feed_id = self.store.add_feed("https://p.example/feed", "P", "")
+        self.store.upsert_items(
+            feed_id, [{"guid": str(n), "title": str(n), "published": 1000.5 + n // 2}
+                      for n in range(30)], 0)
+        _, first = self.get("/api/items?view=unread&limit=10")
+        self.assertTrue(first["more"])
+        for row in first["items"][:5]:
+            self.store.set_item_flags(row["id"], read=True)
+        seen = [row["id"] for row in first["items"]]
+        page = first
+        while page["more"]:
+            last = page["items"][-1]
+            _, page = self.get(f"/api/items?view=unread&limit=10&before={last['published']},{last['id']}")
+            seen += [row["id"] for row in page["items"]]
+        self.assertEqual(len(seen), 30)
+        self.assertEqual(len(set(seen)), 30)
+
+    def test_undated_items_keep_feed_order_and_first_date(self):
+        feed_id = self.store.add_feed("https://u.example/feed", "U", "")
+        self.store.upsert_items(feed_id, [{"guid": "old", "published": 10}], 3)
+        entries = [{"guid": "a"}, {"guid": "b"}]
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 3), 2)
+        first = self.store.items(feed_id=feed_id, view="all")[0]
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 3), 0)
+        again = self.store.items(feed_id=feed_id, view="all")[0]
+        self.assertEqual([r["id"] for r in first], [r["id"] for r in again])
+        self.assertEqual([r["published"] for r in first], [r["published"] for r in again])
+        self.assertEqual(first[-1]["published"], 10)
+        self.assertGreater(first[0]["published"], first[1]["published"])
+
+    def test_feed_longer_than_the_limit_is_stable(self):
+        feed_id = self.store.add_feed("https://l.example/feed", "L", "")
+        entries = [{"guid": str(n)} for n in range(20)]
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 5), 5)
+        self.store.mark_all_read()
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 5), 0)
+        self.assertEqual(self.store.counts()["unread"], 0)
+
+    def test_bad_opml_is_a_client_error(self):
+        status, body = self.post("/api/opml", {"opml": "<opml><broken"})
+        self.assertEqual(status, 400)
+        self.assertIn("not an OPML file", body["error"])
+
+    def test_adding_a_feed_downloads_it_once(self):
+        with mock.patch("knewsd.fetch.http_get", return_value={
+                "status": 200, "body": FEED, "url": "https://once.example/feed",
+                "headers": {}}) as get, mock.patch("knewsd.fetch.store_feed_icon"):
+            self.post("/api/feeds", {"url": "https://once.example/feed"})
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(self.store.counts()["all"], 2)
+
     def test_pruning_keeps_starred_items(self):
         feed_id = self.store.add_feed("https://s.example/feed", "S", "")
         for number in range(1, 6):
-            self.store.upsert_item(feed_id, {"guid": str(number), "published": number}, 2)
+            self.store.upsert_items(feed_id, [{"guid": str(number), "published": number}], 2)
             if number == 1:
                 self.store.set_item_flags(self.store.items()[0][0]["id"], starred=True)
         rows = self.store.items(feed_id=feed_id, view="all")[0]

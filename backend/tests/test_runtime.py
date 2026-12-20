@@ -366,6 +366,36 @@ class RefreshFailureTests(unittest.TestCase):
         self.assertEqual(state["errors"], [])
         self.assertEqual(state["new"], 1)
 
+    def test_feeds_refresh_in_parallel(self):
+        together = threading.Barrier(2, timeout=5)
+
+        def fake_get(url, *args, **kwargs):
+            together.wait()  # passes only when both downloads run at the same time
+            return self.reply(url)
+
+        state = self.refresh(fake_get)
+        self.assertEqual((state["errors"], state["new"]), ([], 2))
+
+    def test_sweep_deletes_only_old_unreferenced_images(self):
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name}):
+            images = config.cache_dir() / "images"
+            remote = "https://a.example/pic.png"
+            names = {"icon": "a" * 20 + ".png", "block": "b" * 20 + ".jpg",
+                     "thumb": fetchmod._image_key(remote) + ".png",
+                     "orphan": "c" * 20 + ".png", "fresh": "d" * 20 + ".png"}
+            for key, name in names.items():
+                (images / name).write_bytes(b"x")
+                if key != "fresh":
+                    os.utime(images / name, (1, 1))
+            self.store.update_feed(self.first, icon=(images / names["icon"]).as_uri())
+            self.store.upsert_items(self.first, [{"guid": "1", "image": remote},
+                                                 {"guid": "2"}], 0)
+            self.store.set_blocks(2, [{"type": "image", "src": (images / names["block"]).as_uri()}],
+                                  0, "", "ok")
+            self.assertEqual(fetchmod.sweep_images(self.store), 1)
+            self.assertEqual({p.name for p in images.iterdir()},
+                             set(names.values()) - {names["orphan"]})
+
     def test_truncated_body_does_not_raise(self):
         for encoding, blob in (("gzip", gzip.compress(b"x" * 5000)[:20]),
                                ("deflate", zlib.compress(b"x" * 5000)[:8])):
