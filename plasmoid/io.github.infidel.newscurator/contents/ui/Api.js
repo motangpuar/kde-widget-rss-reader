@@ -7,9 +7,34 @@ function setPort(port) {
     base = "http://127.0.0.1:" + (port || 8770)
 }
 
+// QML's XMLHttpRequest has no timeout property, so the requests in flight carry a deadline and
+// expire() ends the overdue ones. The supervisor timers in main.qml call it.
+var pending = []
+var defaultTimeout = 15000
+// These routes wait for other sites before they answer.
+var slowRoutes = {
+    "/api/item": 180000, "/api/extract": 180000, "/api/feeds": 180000, "/api/discover": 60000,
+    "/api/validate": 300000, "/api/feeds/update": 60000, "/api/feeds/bulk": 900000,
+    "/api/opml": 1800000
+}
+
+function expire() {
+    var now = Date.now()
+    var overdue = pending.filter(function (entry) { return entry.deadline <= now })
+    for (var i = 0; i < overdue.length; ++i)
+        overdue[i].expire()
+}
+
 function request(method, path, body, callback) {
     var xhr = new XMLHttpRequest()
     var settled = false
+    var entry = {
+        "deadline": Date.now() + (slowRoutes[path.split("?")[0]] || defaultTimeout),
+        "expire": function () {
+            finish(0, null, "timeout")
+            xhr.abort()
+        }
+    }
 
     // Every exit goes through finish(): a request must report exactly once, or the caller's
     // loading flag stays true and the widget looks frozen instead of offline.
@@ -17,6 +42,7 @@ function request(method, path, body, callback) {
         if (settled)
             return
         settled = true
+        pending.splice(pending.indexOf(entry), 1)
         callback(status, data, text)
     }
 
@@ -31,11 +57,9 @@ function request(method, path, body, callback) {
         }
         finish(xhr.status, data, xhr.responseText)
     }
-    // A loopback call that errors or hangs is a dead backend, not a slow one. Report it as offline
-    // immediately (status 0) so the supervisor restarts it and the spinner stops.
-    xhr.onerror = function () { finish(0, null, "network") }
-    xhr.ontimeout = function () { finish(0, null, "timeout") }
-    xhr.timeout = 15000
+    // A loopback call that errors or hangs is a dead backend, not a slow one: both report status 0,
+    // so the supervisor restarts it and the spinner stops.
+    pending.push(entry)
 
     xhr.open(method, base + path, true)
     xhr.setRequestHeader("X-Knews-Client", clientHeader)

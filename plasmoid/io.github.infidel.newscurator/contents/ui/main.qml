@@ -61,6 +61,7 @@ PlasmoidItem {
     })
     property var items: []
     property int totalItems: 0
+    property bool moreItems: false
     property bool loadingItems: false
     // The query the rows on screen belong to, and the one a request is out for. A list refresh
     // for the same view must not blank the pane (that is the startup blink); only a real
@@ -203,6 +204,8 @@ PlasmoidItem {
     }
 
     function setUpdateState(version) {
+        if (version !== updateVersion)
+            updateNotes = ""
         updateVersion = version
         Plasmoid.configuration.availableVersion = version
         updateUrl = version.length > 0 ? releaseUrl(version) : ""
@@ -499,6 +502,7 @@ PlasmoidItem {
         repeat: true
         running: !root.backendUp && !root.backendStoppedByUser
         onTriggered: {
+            Api.expire()
             if (backendLauncher.busy)
                 return
             root.supervisorAttempts = Math.min(root.supervisorAttempts + 1, 8)
@@ -573,13 +577,14 @@ PlasmoidItem {
     }
 
     // One probe, adaptive interval: fast while a window exists so a close is noticed quickly,
-    // slow otherwise. It must run in both states, including when the window was started by hand
-    // with plasmawindowed rather than with the button.
+    // slow otherwise, including when the window was started by hand with plasmawindowed. Each probe
+    // starts a process, so it runs only while the popup that shows the answer is open.
     Timer {
         id: windowedProbe
         interval: root.windowedActive ? 5000 : 15000
         repeat: true
-        running: !root.windowedInstance
+        triggeredOnStart: true
+        running: !root.windowedInstance && (root.expanded || root.windowedPending)
         onTriggered: root.checkWindowed()
     }
 
@@ -607,7 +612,14 @@ PlasmoidItem {
         interval: 15000
         repeat: true
         running: root.backendUp
+        property int ticks: 0
         onTriggered: {
+            Api.expire()
+            // Every fourth probe is the full sync, so a healthy backend gets one poll, not two.
+            if (++ticks % 4 === 0) {
+                root.loadState(false)
+                return
+            }
             // /api/state instead of /api/health: same liveness answer, plus counts and the starred
             // ids, so a star toggled in another instance lands here within one poll.
             Api.request("GET", "/api/state", null, function (status, data) {
@@ -660,11 +672,16 @@ PlasmoidItem {
     }
 
     Timer {
+        // Only while offline: it adopts a backend that another instance started. backendHealth does
+        // the sync while the backend is up.
         id: syncTimer
         interval: 60000
         repeat: true
-        running: true
-        onTriggered: root.loadState(false)
+        running: !root.backendUp
+        onTriggered: {
+            Api.expire()
+            root.loadState(false)
+        }
     }
 
     Timer {
@@ -748,7 +765,7 @@ PlasmoidItem {
                 totalItems = 0
             }
         } else {
-            if (loadingItems || items.length >= totalItems || query !== shownQuery)
+            if (loadingItems || !moreItems || items.length === 0 || query !== shownQuery)
                 return
         }
         loadingItems = true
@@ -756,9 +773,16 @@ PlasmoidItem {
         // Switching views while a request is out must not let the older answer land: only the
         // newest request owns loadingItems, totalItems and the rows.
         var requestId = ++root.itemRequestId
-        var path = "/api/items?limit=60&" + query
-        if (reset === false)
-            path += "&offset=" + items.length
+        // A reload of the same view asks for as many rows as it shows, so the list keeps its length
+        // and scroll position. The next page starts after the last row, not at an offset: reading an
+        // item removes it from the unread view and would shift every offset.
+        var limit = reset !== false && query === shownQuery
+                  ? Math.max(60, Math.min(400, items.length)) : 60
+        var path = "/api/items?limit=" + limit + "&" + query
+        if (reset === false) {
+            var last = items[items.length - 1]
+            path += "&before=" + last.published + "," + last.id
+        }
         Api.request("GET", path, null, function (status, data) {
             if (requestId !== root.itemRequestId)
                 return
@@ -770,6 +794,7 @@ PlasmoidItem {
             }
             backendUp = true
             totalItems = data.total || 0
+            moreItems = !!data.more
             // Server data is authoritative again: local star overrides have served their purpose.
             reconcileStarOverrides(data.items || [])
             if (reset === false && query === shownQuery)
@@ -821,12 +846,20 @@ PlasmoidItem {
         article = null
         var readParam = (prefs.auto_mark_read | 0) === 1 ? "&read=1" : ""
         Api.request("GET", "/api/item?id=" + id + readParam, null, function (status, data) {
+            // The user opened another article, or closed the reader, before this one arrived.
+            var current = id === currentItemId && readerOpen
             if (status !== 200 || !data) {
-                fail(status)
+                if (status === 0)
+                    fail(status)
+                if (current) {
+                    readerOpen = false
+                    showNotice(i18n("Could not open that article"))
+                }
                 return
             }
             backendUp = true
-            article = data
+            if (current)
+                article = data
             if ((prefs.auto_mark_read | 0) === 1) {
                 markLocalRead(id)
                 refreshCounts()
@@ -914,7 +947,7 @@ PlasmoidItem {
                 showNotice(i18n("Could not update the star"))
                 return
             }
-            refreshCounts()
+            counts = (data && data.counts) || counts
         })
     }
 
@@ -1036,14 +1069,21 @@ PlasmoidItem {
     function reextractCurrent() {
         if (!currentItemId)
             return
+        var id = currentItemId
+        var previous = article
         article = null
-        Api.request("POST", "/api/extract", { "id": currentItemId }, function (status, data) {
+        Api.request("POST", "/api/extract", { "id": id }, function (status, data) {
             if (status === 200 && data) {
-                article = data
+                if (id === currentItemId)
+                    article = data
                 loadItems(true)
-            } else {
-                fail(status)
+                return
             }
+            if (status === 0)
+                fail(status)
+            if (id === currentItemId)
+                article = previous
+            showNotice(i18n("Could not reload that article"))
         })
     }
 
