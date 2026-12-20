@@ -93,8 +93,9 @@ endpoint is not ours (systemd unit, foreign listener) the bootstrap adopts it
 One SQLite connection with an `RLock` guards the store today. Moving to a connection per thread is
 the open data-plane item in issue #5.
 
-`AutoRefresher` compares wall clock with monotonic clock and folds the difference into a skew, so
-a suspend or a clock step cannot make every feed look overdue and fire a refresh burst.
+`AutoRefresher` reads the wall clock once per feed, to age a feed it has not seen before. After that
+it ages the feed on the monotonic clock and restarts at zero when `last_fetch` changes, so a suspend
+or a clock step neither fires a refresh burst nor delays the next refresh.
 
 ## Storage
 

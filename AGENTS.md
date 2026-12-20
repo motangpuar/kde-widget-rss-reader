@@ -85,7 +85,7 @@ supervisor per deployment:
   exits when its published `endpoint.json` disappears or names another pid — a daemon whose
   runtime dir was removed is unreachable and must not keep refreshing the database.
 - **Idle means running time**: `Runtime.clock` defaults to `time.monotonic` and `AutoRefresher`
-  folds wall-clock jumps into a skew. Never measure lifetime with `time.time()`: it advances
+  ages each feed on the monotonic clock once it has seen it. Never measure lifetime with `time.time()`: it advances
   during suspend and jumps on NTP steps, which killed a daemon after a laptop slept (issue #2).
 - **Single instance** = `flock` on `~/.local/share/knews-curator/knewsd.lock` (data dir, *not*
   the session runtime dir, which is deleted on logout and would hand a second daemon a fresh

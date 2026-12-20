@@ -14,6 +14,7 @@ Releases before 1.10.0 are described on the
 
 ### Added
 
+- OPML import from the follow sheet.
 - Window mode. A header action opens the widget in its own window. The panel
   shows the windowed state in the list strip with a close action, and keeps 
   supervising the backend while the window is open.
@@ -30,6 +31,13 @@ Releases before 1.10.0 are described on the
 - The scope menu is built once and its bold rows update in place, instead of the menu being rebuilt on every open.
 - Site icons: a raster icon is preferred over SVG when a site declares both, `url('#id')` 
   is normalized so SVG gradients keep rendering, and a theme glyph replaces a cached icon that cannot be drawn.
+- Starred articles stay when a feed exceeds its item limit.
+- Undo after "mark everything read" restores only the items that the sweep changed.
+- "Mark everything read" during a search changes only the matching items.
+- A corrupt reply, or a feed removed during its refresh, no longer blocks every later refresh.
+- Background refresh keeps its interval after a suspend.
+- The spinner stops after a failed feed add or OPML import, and the follow sheet shows why a feed
+  failed its check.
 
 ## 1.10.0
 
