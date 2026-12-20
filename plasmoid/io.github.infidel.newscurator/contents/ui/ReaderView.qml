@@ -11,7 +11,7 @@ Item {
 
     property var article: null
     // The window instance is already the window: no second one from here.
-    property bool windowedHost: false
+    property bool windowed: false
 
     // Same derivation as the list, so the two toggles look identical.
     readonly property color starAccent: {
@@ -295,7 +295,7 @@ Item {
             }
 
             PlasmaComponents3.ToolButton {
-                visible: !reader.windowedHost
+                visible: !reader.windowed
                 icon.name: "window-new"
                 display: AbstractButton.IconOnly
                 onClicked: reader.openWindowRequested()

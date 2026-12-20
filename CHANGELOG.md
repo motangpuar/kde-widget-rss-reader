@@ -15,16 +15,14 @@ Releases before 1.10.0 are described on the
 ### Added
 
 - OPML import from the follow sheet.
-- Window mode. A header action opens the widget in its own window. The panel
-  shows the windowed state in the list strip with a close action, and keeps 
-  supervising the backend while the window is open.
+- Window mode. A button in the list and in the reader moves the widget from the popup to its own
+  window, with the same feed and article. Closing the window, or *Move back here* in the popup,
+  returns it. The window remembers its size.
 
 ### Changed
 
-- The panel list stays empty while a window is open, so the same articles are not shown twice.
 - Feeds refresh in parallel, and an OPML import follows feeds in parallel.
 - Adding a feed downloads it once instead of two or three times.
-- The window check runs only while the popup is open.
 - The backend deletes cached images that nothing uses after seven days.
 - Change load opml load from QML XHR based into executable cat based
 

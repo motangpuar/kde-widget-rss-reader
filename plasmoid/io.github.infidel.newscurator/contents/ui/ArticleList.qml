@@ -26,13 +26,9 @@ Item {
     // used to look like a hang, and it is the one worth a restart button.
     property bool backendEverUp: false
     property bool backendStopped: false
-    // A plasmawindowed instance of this applet is running: the panel copy only supervises.
-    property bool windowedActive: false
     // True while the supervisor still believes the backend can come back: the centred block then
     // shows a spinner instead of a static warning.
     property bool backendRetrying: false
-    // The window has been asked for but the probe has not seen it yet: spin inside the button.
-    property bool windowedPending: false
     // A spinner on an empty pane should not flicker for a local answer, so the first paint waits.
     property bool initialLoadingVisible: false
     // Star toggles are painted from this map, never by rewriting the row array: replacing the
@@ -55,9 +51,8 @@ Item {
         var lightTheme = (0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b) < 0.5
         return lightTheme ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
     }
-    // True when this QML is the window instance itself. It keeps the full widget and never offers
-    // to open a second window.
-    property bool windowedHost: false
+    // The list is shown in a window already, so it offers no button to open one.
+    property bool windowed: false
     // Set by the update check in main.qml; empty means "nothing to say".
     property string updateVersion: ""
     property string statusMessage: ""
@@ -325,8 +320,7 @@ Item {
     onLoadingChanged: if (!loading) initialLoadingVisible = false
 
     signal restartRequested()
-    signal windowedRequested()
-    signal windowedCloseRequested()
+    signal windowRequested()
     signal updateRequested()
     signal updateSkipRequested()
 
@@ -486,26 +480,12 @@ Item {
                     PlasmaComponents3.ToolTip { text: i18n("Add feed") }
                 }
                 PlasmaComponents3.ToolButton {
-                    visible: !listRoot.windowedHost
+                    visible: !listRoot.windowed
                     icon.name: "window-new"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
-                    checkable: true
-                    // Checked is the feedback that the window exists: the button keeps the pressed
-                    // Plasma background for as long as the panel copy stays in windowed mode.
-                    checked: listRoot.windowedActive || listRoot.windowedPending
-                    onClicked: listRoot.windowedRequested()
-                    PlasmaComponents3.BusyIndicator {
-                        anchors.centerIn: parent
-                        visible: listRoot.windowedPending && !listRoot.windowedActive
-                        running: visible
-                        implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
-                        implicitHeight: implicitWidth
-                    }
-                    PlasmaComponents3.ToolTip {
-                        text: listRoot.windowedActive ? i18n("Running in a window")
-                                                      : i18n("Open in a window")
-                    }
+                    onClicked: listRoot.windowRequested()
+                    PlasmaComponents3.ToolTip { text: i18n("Open in a window") }
                 }
                 PlasmaComponents3.ToolButton {
                     icon.name: "settings-configure"
@@ -545,7 +525,6 @@ Item {
             id: statusStrip
             readonly property bool backendProblem: !listRoot.backendUp
             readonly property bool hasUpdate: listRoot.updateVersion.length > 0
-            readonly property bool windowed: false
             visible: backendProblem || hasUpdate
             Layout.fillWidth: true
             implicitHeight: visible
@@ -564,8 +543,7 @@ Item {
                 spacing: Kirigami.Units.smallSpacing
 
                 Kirigami.Icon {
-                    source: statusStrip.backendProblem ? "process-stop"
-                          : statusStrip.windowed ? "window-new" : "cloud-download"
+                    source: statusStrip.backendProblem ? "process-stop" : "cloud-download"
                     implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
                     implicitHeight: implicitWidth
                 }
@@ -576,10 +554,6 @@ Item {
                     color: Kirigami.Theme.textColor
                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
                     text: {
-                        if (statusStrip.windowed && !statusStrip.backendProblem) {
-                            return i18n("Running in a window. This panel copy only supervises "
-                                        + "the backend.")
-                        }
                         if (statusStrip.backendProblem) {
                             if (listRoot.backendStopped)
                                 return i18n("Backend stopped — the widget starts it again on reload.")
@@ -603,16 +577,6 @@ Item {
                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
                     onClicked: listRoot.restartRequested()
                     PlasmaComponents3.ToolTip { text: i18n("Restart the feed backend now") }
-                }
-
-                PlasmaComponents3.ToolButton {
-                    visible: statusStrip.windowed && !statusStrip.backendProblem
-                    icon.name: "window-close"
-                    text: i18n("Close window")
-                    display: AbstractButton.TextBesideIcon
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                    onClicked: listRoot.windowedCloseRequested()
-                    PlasmaComponents3.ToolTip { text: i18n("Close the windowed instance") }
                 }
 
                 PlasmaComponents3.ToolButton {
@@ -641,7 +605,6 @@ Item {
 
             ListView {
                 id: itemView
-                visible: !listRoot.windowedActive
                 anchors.fill: parent
                 clip: true
                 // The Plasma scroll bar is an overlay; without a margin the last characters of a
@@ -903,9 +866,8 @@ Item {
             ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width * 0.8
-                visible: listRoot.windowedActive
-                         || (listRoot.items.length === 0 && (!listRoot.loading
-                                                             || listRoot.initialLoadingVisible))
+                visible: listRoot.items.length === 0
+                         && (!listRoot.loading || listRoot.initialLoadingVisible)
                 spacing: Kirigami.Units.smallSpacing
 
                 PlasmaComponents3.BusyIndicator {
@@ -916,7 +878,7 @@ Item {
                                                      && listRoot.items.length === 0)
                                                     || (!listRoot.backendUp
                                                         && listRoot.backendRetrying)
-                    visible: !listRoot.windowedActive && waiting
+                    visible: waiting
                     running: visible
                     implicitWidth: Kirigami.Units.iconSizes.large
                     implicitHeight: implicitWidth
@@ -926,7 +888,7 @@ Item {
                     visible: !(listRoot.initialLoadingVisible && listRoot.items.length === 0)
                              && (listRoot.backendUp || !listRoot.backendRetrying)
                     source: !listRoot.backendUp ? "network-disconnect"
-                          : listRoot.windowedActive ? "window-new" : "mail-unread"
+                          : "mail-unread"
                     implicitWidth: Kirigami.Units.iconSizes.huge
                     implicitHeight: Kirigami.Units.iconSizes.huge
                     opacity: 0.4
@@ -942,23 +904,10 @@ Item {
                           ? (listRoot.statusMessage || i18n("Waiting for the news backend…"))
                           : listRoot.items.length === 0 && listRoot.loading
                             ? i18n("Loading articles…")
-                          : listRoot.windowedActive
-                            ? i18n("Window mode is active. The list is shown in the window; "
-                                   + "close it to read here again.")
                           : listRoot.searchText ? i18n("No matches for “%1”.", listRoot.searchText)
                           : listRoot.view === "starred" ? i18n("Nothing starred yet.")
                           : listRoot.view === "all" ? i18n("No articles yet. Press refresh.")
                           : i18n("You are all caught up.")
-                }
-
-                // Symbol above, message in the middle, the way out underneath.
-                PlasmaComponents3.Button {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: Kirigami.Units.smallSpacing
-                    visible: listRoot.windowedActive
-                    text: i18n("Close window")
-                    icon.name: "window-close"
-                    onClicked: listRoot.windowedCloseRequested()
                 }
             }
 
@@ -966,7 +915,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Kirigami.Units.smallSpacing
-                visible: listRoot.loading && listRoot.items.length > 0 && !listRoot.windowedActive
+                visible: listRoot.loading && listRoot.items.length > 0
                 running: visible
                 implicitWidth: Kirigami.Units.iconSizes.smallMedium
                 implicitHeight: implicitWidth

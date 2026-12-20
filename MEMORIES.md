@@ -168,6 +168,12 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
 
 ## Chronological History
 
+- 2026-12-20 window mode rebuilt: `NewsWindow.qml` (a QtQuick `Window` owned by the applet root)
+  replaces the `plasmawindowed` process, the `pgrep` probe and `/api/window-state`. The view moved to
+  `MainView.qml` and takes the root as `applet`. `transientParent: null` is required, or Qt ties the
+  window to the panel. An id must not match a child property: `view` was shadowed by
+  `ArticleList.view`. Tested through `plasmawindowed` with isolated XDG dirs and an absolute
+  `WAYLAND_DISPLAY`; the task bar icon under plasmashell is not verified.
 - 2026-12-20 branch `fix/refresh-and-state-integrity`: starred items exempt from pruning, mark-all
   returns `ids` and accepts `q`, refresh survives an unexpected error, `AutoRefresher` ages feeds on
   the monotonic clock (the old skew delayed the next refresh by the length of every suspend), OPML

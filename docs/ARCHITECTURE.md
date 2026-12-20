@@ -103,6 +103,13 @@ QML's `XMLHttpRequest` has no timeout, so `Api.js` keeps a deadline per request 
 `main.qml` call `Api.expire()`. A request that passes its deadline reports status 0, like a dead
 backend.
 
+## Window mode
+
+`MainView.qml` holds the whole interface and `main.qml` holds all state. The popup or
+`NewsWindow.qml` hosts the view, one at a time, inside the same applet instance. There is no second
+process, so nothing is probed or handed over. The window closes when plasmashell restarts. The
+application launcher entry still runs the applet through `plasmawindowed`, as a separate client.
+
 ## Storage
 
 At start the daemon deletes cached images older than seven days that no feed, item or article uses.
