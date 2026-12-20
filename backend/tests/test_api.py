@@ -309,6 +309,38 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertIn("no such feed", body["error"])
 
+    def test_undo_by_ids_leaves_earlier_reads_alone(self):
+        _, body = self.post("/api/feeds", {"url": "https://example.org/feed"})
+        rows = self.store.items(view="all")[0]
+        self.store.set_item_flags(rows[0]["id"], read=True)
+        _, body = self.post("/api/mark-all", {})
+        self.assertEqual(body["ids"], [rows[1]["id"]])
+        _, body = self.post("/api/mark-unread", {"ids": body["ids"]})
+        self.assertEqual(body["changed"], 1)
+        self.assertEqual(self.store.item(rows[0]["id"])["read"], 1)
+
+    def test_empty_id_list_touches_nothing(self):
+        self.post("/api/feeds", {"url": "https://example.org/feed"})
+        self.post("/api/mark-all", {})
+        status, body = self.post("/api/mark-unread", {"ids": []})
+        self.assertEqual((status, body["changed"]), (200, 0))
+        self.assertEqual(self.store.counts()["unread"], 0)
+
+    def test_mark_all_respects_the_search(self):
+        self.post("/api/feeds", {"url": "https://example.org/feed"})
+        _, body = self.post("/api/mark-all", {"q": "First"})
+        self.assertEqual(body["changed"], 1)
+        self.assertEqual([r["title"] for r in self.store.items()[0]], ["Second post"])
+
+    def test_pruning_keeps_starred_items(self):
+        feed_id = self.store.add_feed("https://s.example/feed", "S", "")
+        for number in range(1, 6):
+            self.store.upsert_item(feed_id, {"guid": str(number), "published": number}, 2)
+            if number == 1:
+                self.store.set_item_flags(self.store.items()[0][0]["id"], starred=True)
+        rows = self.store.items(feed_id=feed_id, view="all")[0]
+        self.assertEqual([r["published"] for r in rows], [5.0, 4.0, 1.0])
+
     def test_mark_unread_by_ids_and_scope_validation(self):
         feed_id = self.add_feed()
         _, listing = self.get("/api/items?view=unread")

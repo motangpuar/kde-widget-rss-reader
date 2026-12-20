@@ -924,13 +924,28 @@ PlasmoidItem {
     }
 
     // Snapshot of what the pending confirmation would touch, so the prompt can name it.
-    readonly property string scopeLabel: selectedFeedId > 0
-                                         ? feedTitle(selectedFeedId)
-                                         : selectedFolder ? selectedFolder
-                                         : (searchText.length > 0 ? i18n("the current search")
-                                                                  : i18n("every feed"))
-    readonly property int scopeUnread: (view === "unread" && searchText.length === 0)
-                                       ? totalItems : (counts.unread || 0)
+    readonly property string scopeLabel: {
+        var scope = selectedFeedId > 0 ? feedTitle(selectedFeedId)
+                                       : (selectedFolder || i18n("every feed"))
+        return searchText.length > 0 ? i18n("%1 matching “%2”", scope, searchText) : scope
+    }
+    // Unread items in the scope; -1 when only the server can count them (a search outside the
+    // unread view).
+    readonly property int scopeUnread: {
+        if (view === "unread")
+            return totalItems
+        if (searchText.length > 0)
+            return -1
+        if (selectedFeedId <= 0 && !selectedFolder)
+            return counts.unread || 0
+        var sum = 0
+        for (var i = 0; i < feeds.length; ++i) {
+            if (selectedFeedId > 0 ? feeds[i].id === selectedFeedId
+                                   : feeds[i].folder === selectedFolder)
+                sum += feeds[i].unread || 0
+        }
+        return sum
+    }
 
     function feedTitle(id) {
         for (var i = 0; i < feeds.length; ++i)
@@ -940,7 +955,7 @@ PlasmoidItem {
     }
 
     function requestMarkAll() {
-        if (scopeUnread <= 0) {
+        if (scopeUnread === 0) {
             showNotice(i18n("Nothing to mark read"))
             return
         }
@@ -950,6 +965,8 @@ PlasmoidItem {
     function markAllRead() {
         var body = selectedFeedId > 0 ? { "feed": selectedFeedId }
                  : selectedFolder ? { "folder": selectedFolder } : {}
+        if (searchText.length > 0)
+            body.q = searchText
         confirmMarkAllOpen = false
         Api.request("POST", "/api/mark-all", body, function (status, data) {
             if (status !== 200 || !data) {
@@ -959,7 +976,8 @@ PlasmoidItem {
             loadItems(true)
             refreshCounts()
             if (data.changed > 0) {
-                undoMarkAll = body
+                // Undo restores exactly these rows, not items that were read before the sweep.
+                undoMarkAll = data.ids ? { "ids": data.ids } : null
                 showNotice(data.changed === 1 ? i18n("Marked 1 item read")
                                               : i18n("Marked %1 items read", data.changed))
             } else {
@@ -1385,7 +1403,9 @@ PlasmoidItem {
             anchors.fill: parent
             visible: root.confirmMarkAllOpen
             title: i18n("Mark everything read?")
-            message: root.scopeUnread === 1
+            message: root.scopeUnread < 0
+                     ? i18n("Unread items in %1 become read.", root.scopeLabel)
+                     : root.scopeUnread === 1
                      ? i18n("1 unread item in %1 becomes read.", root.scopeLabel)
                      : i18n("%1 unread items in %2 become read.", root.scopeUnread, root.scopeLabel)
             detail: i18n("The notice banner keeps an Undo button for a few seconds afterwards.")

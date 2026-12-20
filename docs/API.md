@@ -54,7 +54,8 @@ POST /api/feeds/move          {"ids": [1, 2], "folder": "Tech"} → {ok, moved, 
                               (API only; the applet moves one feed at a time)
 POST /api/validate            {"urls": [...]} → {results: [{ok, title, entries, error, existing}]}
 POST /api/item                {"id": 1, "read": 1} or {"id": 1, "starred": 1}
-POST /api/mark-all            {} or {"feed": 1} or {"folder": "Tech"}
+POST /api/mark-all            {} or {"feed": 1} or {"folder": "Tech"}, plus optional "q": "search text"
+                              → {ok, changed, ids, state}; send ids to mark-unread to undo
 POST /api/mark-unread         {} or {"feed": 1} or {"folder": "Tech"} or {"ids": [1, 2]}
 POST /api/refresh             {} or {"feed": 1}
 POST /api/prefs               {"reader_theme": "sepia", "font_scale": 110, ...}

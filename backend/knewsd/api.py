@@ -675,8 +675,10 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/mark-all":
                 feed_id = body.get("feed")
                 folder = body.get("folder")
-                changed = store.mark_all_read(int(feed_id) if feed_id else None, folder or None)
-                self._send(200, {"ok": True, "changed": changed, "state": self.api.state()})
+                ids = store.mark_all_read(int(feed_id) if feed_id else None, folder or None,
+                                          str(body.get("q") or ""))
+                self._send(200, {"ok": True, "changed": len(ids), "ids": ids,
+                                 "state": self.api.state()})
             elif route == "/api/mark-unread":
                 feed_id = body.get("feed")
                 folder = body.get("folder")
@@ -686,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 changed = store.mark_unread(int(feed_id) if feed_id else None,
                                             folder or None,
-                                            [int(i) for i in ids] if ids else None)
+                                            None if ids is None else [int(i) for i in ids])
                 self._send(200, {"ok": True, "changed": changed, "state": self.api.state()})
             elif route == "/api/icons/refresh":
                 started = self.api.icons.start()

@@ -179,39 +179,48 @@ class Store:
     def upsert_item(self, feed_id: int, item: dict[str, Any], max_items: int) -> None:
         now = time.time()
         with self._lock:
-            self.db.execute(
-                """INSERT INTO items (feed_id, guid, url, title, author, summary, content,
-                                      published, fetched, image)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(feed_id, guid) DO UPDATE SET
-                       url = excluded.url,
-                       title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE items.title END,
-                       author = CASE WHEN excluded.author <> '' THEN excluded.author ELSE items.author END,
-                       summary = CASE WHEN excluded.summary <> '' THEN excluded.summary ELSE items.summary END,
-                       content = CASE WHEN excluded.content <> '' THEN excluded.content ELSE items.content END,
-                       image = CASE WHEN excluded.image <> '' THEN excluded.image ELSE items.image END,
-                       published = CASE WHEN excluded.published > 0 THEN excluded.published ELSE items.published END""",
-                (
-                    feed_id,
-                    item["guid"],
-                    item.get("url", ""),
-                    item.get("title", ""),
-                    item.get("author", ""),
-                    item.get("summary", ""),
-                    item.get("content", ""),
-                    float(item.get("published") or 0),
-                    now,
-                    item.get("image", ""),
-                ),
-            )
+            try:
+                self._upsert_row(feed_id, item, now)
+            except sqlite3.IntegrityError:
+                # The feed was deleted while its refresh was running.
+                self.db.rollback()
+                raise
             if max_items > 0:
+                # Starred items are exempt: the user kept them on purpose.
                 self.db.execute(
-                    """DELETE FROM items WHERE feed_id = ? AND id NOT IN (
+                    """DELETE FROM items WHERE feed_id = ? AND starred = 0 AND id NOT IN (
                            SELECT id FROM items WHERE feed_id = ?
                            ORDER BY published DESC, id DESC LIMIT ?)""",
                     (feed_id, feed_id, max_items),
                 )
             self.db.commit()
+
+    def _upsert_row(self, feed_id: int, item: dict[str, Any], now: float) -> None:
+        self.db.execute(
+            """INSERT INTO items (feed_id, guid, url, title, author, summary, content,
+                                  published, fetched, image)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(feed_id, guid) DO UPDATE SET
+                   url = excluded.url,
+                   title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE items.title END,
+                   author = CASE WHEN excluded.author <> '' THEN excluded.author ELSE items.author END,
+                   summary = CASE WHEN excluded.summary <> '' THEN excluded.summary ELSE items.summary END,
+                   content = CASE WHEN excluded.content <> '' THEN excluded.content ELSE items.content END,
+                   image = CASE WHEN excluded.image <> '' THEN excluded.image ELSE items.image END,
+                   published = CASE WHEN excluded.published > 0 THEN excluded.published ELSE items.published END""",
+            (
+                feed_id,
+                item["guid"],
+                item.get("url", ""),
+                item.get("title", ""),
+                item.get("author", ""),
+                item.get("summary", ""),
+                item.get("content", ""),
+                float(item.get("published") or 0),
+                now,
+                item.get("image", ""),
+            ),
+        )
 
     def starred_ids(self) -> list[int]:
         with self._lock:
@@ -292,8 +301,10 @@ class Store:
             )
             self.db.commit()
 
-    def mark_all_read(self, feed_id: int | None = None, folder: str | None = None) -> int:
-        sql = "UPDATE items SET read = 1 WHERE read = 0"
+    def mark_all_read(self, feed_id: int | None = None, folder: str | None = None,
+                      query: str = "") -> list[int]:
+        """Mark the unread items of a scope read; return their ids so a client can undo it."""
+        sql = "SELECT id FROM items WHERE read = 0"
         params: list[Any] = []
         if feed_id:
             sql += " AND feed_id = ?"
@@ -301,24 +312,32 @@ class Store:
         elif folder:
             sql += " AND feed_id IN (SELECT id FROM feeds WHERE folder = ?)"
             params.append(folder)
+        if query:
+            sql += " AND (title LIKE ? OR summary LIKE ? OR author LIKE ?)"
+            params.extend([f"%{query}%"] * 3)
         with self._lock:
-            cur = self.db.execute(sql, params)
+            ids = [int(row[0]) for row in self.db.execute(sql, params)]
+            self.db.executemany("UPDATE items SET read = 1 WHERE id = ?", [(i,) for i in ids])
             self.db.commit()
-            return cur.rowcount
+        return ids
 
     def mark_unread(self, feed_id: int | None = None, folder: str | None = None,
                     ids: list[int] | None = None) -> int:
         """Undo a mark-all sweep.
 
         Scope precedence: explicit item ids, then one feed, then one folder, then everything.
+        An empty id list touches nothing.
         """
+        if ids is not None:
+            with self._lock:
+                cur = self.db.executemany(
+                    "UPDATE items SET read = 0 WHERE read = 1 AND id = ?",
+                    [(int(i),) for i in ids])
+                self.db.commit()
+                return max(0, cur.rowcount)
         sql = "UPDATE items SET read = 0 WHERE read = 1"
         params: list[Any] = []
-        if ids:
-            marks = ",".join("?" * len(ids))
-            sql += f" AND id IN ({marks})"
-            params.extend(int(i) for i in ids)
-        elif feed_id:
+        if feed_id:
             sql += " AND feed_id = ?"
             params.append(feed_id)
         elif folder:
