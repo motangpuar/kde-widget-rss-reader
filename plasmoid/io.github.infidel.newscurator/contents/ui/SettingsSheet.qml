@@ -297,11 +297,13 @@ Item {
         onNewData: (source, data) => {
             disconnectSource(source)
             if (data["exit code"] !== 0) {
+                sheet.spinnerRequested(false)
                 sheet.opmlStatus = i18n("Could not read file: %1", data["stderr"] || "unknown error")
                 return
             }
             var text = data["stdout"] || ""
             if (text.indexOf("<opml") < 0) {
+                sheet.spinnerRequested(false)
                 sheet.opmlStatus = i18n("That file is not an OPML export.")
                 return
             }

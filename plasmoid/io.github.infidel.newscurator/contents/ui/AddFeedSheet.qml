@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents3
+import org.kde.plasma.plasma5support as P5Support
 import "Api.js" as Api
 
 Item {
@@ -20,7 +22,10 @@ Item {
     property bool validationOk: false
 
     signal accepted(string url, string folder)
+    signal spinnerRequested(bool on)
     signal cancelled()
+    signal importOpml(string text)
+    signal noticeRequested(string text)
 
     function reset() {
         candidates = []
@@ -109,6 +114,7 @@ Item {
     function submit() {
         if (!selectedUrl || busy || !validated)
             return
+        spinnerRequested(true)
         busy = true
         sheet.accepted(selectedUrl, folderField.text)
     }
@@ -120,6 +126,44 @@ Item {
             folderField.text = presetFolder
             urlField.forceActiveFocus()
         }
+    }
+
+    FileDialog {
+        id: opmlDialog
+        title: i18n("Import OPML")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [i18n("OPML exports (*.opml *.xml)"), i18n("All files (*)")]
+        onAccepted: loadOpmlFile(selectedFile)
+    }
+
+    P5Support.DataSource {
+        id: exec
+        engine: "executable"
+        connectedSources: []
+        onNewData: (source, data) => {
+            disconnectSource(source)
+            if (data["exit code"] !== 0) {
+                sheet.spinnerRequested(false)
+                sheet.noticeRequested(i18n("Could not read file: %1", data["stderr"] || i18n("unknown error")))
+                return
+            }
+            var text = data["stdout"] || ""
+            if (text.indexOf("<opml") < 0) {
+                sheet.spinnerRequested(false)
+                sheet.noticeRequested(i18n("That file is not an OPML export."))
+                return
+            }
+            sheet.noticeRequested(i18n("Importing OPML..."))
+            sheet.importOpml(text)
+        }
+    }
+
+    // The sheet closes first, so progress and errors go to the notice banner.
+    function loadOpmlFile(url) {
+        sheet.cancelled()
+        spinnerRequested(true)
+        var path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
+        exec.connectSource("cat '" + path.replace(/'/g, "'\\''") + "'")
     }
 
     Rectangle {
@@ -293,18 +337,9 @@ Item {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
 
-                Kirigami.Icon {
-                    source: sheet.validating ? "view-refresh"
-                                             : (sheet.validationOk ? "dialog-ok-apply"
-                                                                   : (sheet.validationText ? "dialog-error" : "help-hint"))
-                    implicitWidth: Kirigami.Units.iconSizes.small
-                    implicitHeight: Kirigami.Units.iconSizes.small
-                    color: sheet.validationOk ? Kirigami.Theme.positiveTextColor
-                                              : (sheet.validationText ? Kirigami.Theme.negativeTextColor
-                                                                      : Kirigami.Theme.disabledTextColor)
-                }
                 Text {
                     Layout.fillWidth: true
+                    visible: sheet.selectedUrl.length > 0 && !sheet.busy
                     text: sheet.validationText || i18n("Feeds are checked before they are added.")
                     color: sheet.validationOk ? Kirigami.Theme.positiveTextColor
                                               : (sheet.validationText ? Kirigami.Theme.negativeTextColor
@@ -314,6 +349,7 @@ Item {
                 }
                 PlasmaComponents3.Button {
                     text: i18n("Validate")
+                    visible: sheet.selectedUrl.length > 0 && !sheet.busy
                     icon.name: "dialog-ok-apply"
                     enabled: sheet.selectedUrl.length > 0 && !sheet.validating && !sheet.busy
                     onClicked: sheet.validate()
@@ -323,6 +359,7 @@ Item {
             PlasmaComponents3.TextField {
                 id: folderField
                 Layout.fillWidth: true
+                visible: sheet.selectedUrl.length > 0 && !sheet.busy && sheet.validated
                 placeholderText: i18n("Folder (optional), e.g. Tech")
                 onAccepted: sheet.submit()
             }
@@ -337,6 +374,12 @@ Item {
                 PlasmaComponents3.Button {
                     text: i18n("Cancel")
                     onClicked: sheet.cancelled()
+                }
+                PlasmaComponents3.Button {
+                    text: i18n("From OPML file…")
+                    icon.name: "document-import"
+                    enabled: urlField.text.length === 0
+                    onClicked: opmlDialog.open()
                 }
                 PlasmaComponents3.Button {
                     text: i18n("Follow")

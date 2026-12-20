@@ -1060,6 +1060,7 @@ PlasmoidItem {
         addFeedOpen = false
         statusMessage = i18n("Adding %1…", url)
         Api.request("POST", "/api/feeds", { "url": url, "folder": folder }, function (status, data) {
+            spinnerLoading = false
             if (status === 200 && data) {
                 statusMessage = ""
                 loadState(true)
@@ -1109,6 +1110,7 @@ PlasmoidItem {
     function importOpml(text) {
         settingsOpen = false
         Api.request("POST", "/api/opml", { "opml": text }, function (status, data) {
+            spinnerLoading = false
             if (status !== 200 || !data) {
                 showNotice(i18n("OPML import failed. Check the file and try again."))
                 return
@@ -1130,7 +1132,6 @@ PlasmoidItem {
                            + (failures.length > 3 ? i18n(" and %1 more", failures.length - 3) : ""))
             }
             loadState(true)
-            spinnerLoading = false
         })
     }
 
@@ -1297,6 +1298,9 @@ PlasmoidItem {
             presetFolder: root.addFeedFolder
             onAccepted: (url, folder) => root.addFeed(url, folder)
             onCancelled: root.addFeedOpen = false
+            onSpinnerRequested: (on) => root.spinnerLoading = on
+            onImportOpml: (text) => root.importOpml(text)
+            onNoticeRequested: (text) => root.showNotice(text)
         }
 
         UpdateDialog {
@@ -1374,7 +1378,6 @@ PlasmoidItem {
                     root.showNotice(i18n("Added %1, %2 failed", added, failed))
             }
             onSpinnerRequested: (on) => root.spinnerLoading = on
-
         }
 
         // One explicit confirmation for the destructive sweep instead of a timing window.
