@@ -432,9 +432,7 @@ Item {
 
                 // Global Spinner to be used by others
                 PlasmaComponents3.BusyIndicator {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: Kirigami.Units.smallSpacing
+                    Layout.alignment: Qt.AlignVCenter
                     visible: loading || spinnerLoading
                     running: loading || spinnerLoading
                     implicitWidth: Kirigami.Units.iconSizes.smallMedium

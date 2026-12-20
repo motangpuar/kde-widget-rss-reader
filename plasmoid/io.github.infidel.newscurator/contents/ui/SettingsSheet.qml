@@ -47,6 +47,7 @@ Item {
     signal deleteFeedRequested(int id)
 
     property string opmlStatus: ""
+    readonly property bool pickerOpen: opmlDialog.visible || exportDialog.visible
     property string exportStatus: ""
     property string feedStatus: ""
     property bool feedStatusIsError: false

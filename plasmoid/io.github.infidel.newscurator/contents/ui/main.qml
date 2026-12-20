@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents3
@@ -8,7 +9,10 @@ import "Api.js" as Api
 
 PlasmoidItem {
     id: root
-    hideOnWindowDeactivate: !sheet.pickerOpen
+    // The sheets live in the full representation, so they report their file dialogs here. The popup
+    // must stay open while a dialog holds the focus.
+    property bool filePickerOpen: false
+    hideOnWindowDeactivate: !filePickerOpen
 
     // Global Spinner connector
     property bool spinnerLoading: false
@@ -1319,6 +1323,7 @@ PlasmoidItem {
             onSpinnerRequested: (on) => root.spinnerLoading = on
             onImportOpml: (text) => root.importOpml(text)
             onNoticeRequested: (text) => root.showNotice(text)
+            onPickerOpenChanged: root.filePickerOpen = pickerOpen
         }
 
         UpdateDialog {
@@ -1373,6 +1378,7 @@ PlasmoidItem {
                 root.checkForUpdate(true)
             }
             onClosed: root.settingsOpen = false
+            onPickerOpenChanged: root.filePickerOpen = pickerOpen
             onBackendSettingsChanged: (mode, port, path) => root.setBackendConnection(mode, port, path)
             onBackendActionRequested: (action) => root.backendAction(action)
             onPrefChanged: (key, value) => root.setPref(key, value)

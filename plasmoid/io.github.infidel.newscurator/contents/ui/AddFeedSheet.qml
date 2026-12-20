@@ -20,6 +20,7 @@ Item {
     property bool validating: false
     property string validationText: ""
     property bool validationOk: false
+    readonly property bool pickerOpen: opmlDialog.visible
 
     signal accepted(string url, string folder)
     signal spinnerRequested(bool on)

@@ -36,6 +36,7 @@ Releases before 1.10.0 are described on the
 - "Mark everything read" during a search changes only the matching items.
 - A corrupt reply, or a feed removed during its refresh, no longer blocks every later refresh.
 - Background refresh keeps its interval after a suspend.
+- The popup stays open while a file dialog is open.
 - The spinner stops after a failed feed add or OPML import, and the follow sheet shows why a feed
   failed its check.
 
