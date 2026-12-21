@@ -167,6 +167,9 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
    menu.
 
 ## Chronological History
+- 2026-12-21: dropped the browser window prototype (needs a browser, not native) and every use of
+  `plasmawindowed`: menu entries deleted, `standalone` removed, widget shortcut opens the window.
+  A Python-drawn Qt window would need PySide on the user's system, so a store install cannot ship it.
 - 2026-12-20: keyboard control and screen reader names, tests in `tests/qml` (part of
   `ci-local.sh`). AT-SPI tree read from an isolated `plasmawindowed`. Untested: Orca speech, focus
   when the real popup opens.

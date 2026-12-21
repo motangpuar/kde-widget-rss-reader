@@ -82,6 +82,7 @@ if command -v kpackagetool6 >/dev/null 2>&1; then
     log "applet removed"
 fi
 
+# Menu entries written by versions up to 1.11.0.
 rm -f "$HOME/.local/share/applications/io.github.infidel.newscurator.desktop"
 rm -f "$HOME/.local/share/applications/org.kde.plasmawindowed.desktop"
 rm -f "$ICON_DIR/newscurator.svg" "$ICON_DIR/newscurator-symbolic.svg"

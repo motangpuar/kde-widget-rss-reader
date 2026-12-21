@@ -110,23 +110,17 @@ install -Dm644 "$PROJECT_DIR/icons/newscurator.svg" "$ICON_DIR/newscurator.svg"
 install -Dm644 "$PROJECT_DIR/icons/newscurator-symbolic.svg" "$ICON_DIR/newscurator-symbolic.svg"
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-
-# Desktop entries. The second one exists because plasmawindowed hardcodes its own app id
-# (org.kde.plasmawindowed): the task manager resolves a window icon through the desktop file that
-# matches that id, and plasmawindowed ships none, so the window would fall back to a generic icon.
-APPS_DIR="$HOME/.local/share/applications"
-install -Dm644 "$PROJECT_DIR/desktop/io.github.infidel.newscurator.desktop" \
-    "$APPS_DIR/io.github.infidel.newscurator.desktop"
-install -Dm644 "$PROJECT_DIR/desktop/org.kde.plasmawindowed.desktop" \
-    "$APPS_DIR/org.kde.plasmawindowed.desktop"
-if command -v kbuildsycoca6 >/dev/null 2>&1; then
-    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
-    log "desktop entries: installed, cache rebuilt"
-else
-    log "desktop entries: installed (no kbuildsycoca6 to rebuild the cache)"
-fi
 fi
 log "theme icons: newscurator, newscurator-symbolic"
+
+# Versions up to 1.11.0 installed menu entries that ran the applet through plasmawindowed. The
+# window now opens inside the applet, so they go.
+APPS_DIR="$HOME/.local/share/applications"
+if [ -e "$APPS_DIR/io.github.infidel.newscurator.desktop" ] || [ -e "$APPS_DIR/org.kde.plasmawindowed.desktop" ]; then
+    rm -f "$APPS_DIR/io.github.infidel.newscurator.desktop" "$APPS_DIR/org.kde.plasmawindowed.desktop"
+    command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+    log "old menu entries removed"
+fi
 
 if [ "$SYSTEMD" = "1" ]; then
     printf 'Health check\n'

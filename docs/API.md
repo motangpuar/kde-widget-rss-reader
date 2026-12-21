@@ -60,7 +60,7 @@ POST /api/mark-all            {} or {"feed": 1} or {"folder": "Tech"}, plus opti
                               → {ok, changed, ids, state}; send ids to mark-unread to undo
 POST /api/mark-unread         {} or {"feed": 1} or {"folder": "Tech"} or {"ids": [1, 2]}
 POST /api/refresh             {} or {"feed": 1}
-POST /api/prefs               {"reader_theme": "sepia", "font_scale": 110, ...}
+POST /api/prefs               {"prefs": {"reader_theme": "sepia", "font_scale": 110, ...}}
 POST /api/opml                {"opml": "<opml>...</opml>"}
 POST /api/opml/save           {"path": "/abs/or/~/file.opml"} → {ok, path, bytes, feeds, fallback}
 POST /api/extract             {"id": 1}    force re-extraction

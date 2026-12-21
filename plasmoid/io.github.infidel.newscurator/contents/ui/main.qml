@@ -152,8 +152,8 @@ PlasmoidItem {
     // The widget is the supervisor: when it goes away, so does the daemon it started.
     // bootstrap.sh refuses to touch a backend it did not start (e.g. the systemd unit), and the
     // daemon also reaps itself after KNEWS_IDLE_EXIT seconds without a request.
-    // Only the instance that started the daemon stops it. A second client (plasmawindowed, a
-    // duplicate widget) adopts the running daemon, and stopping that on exit used to take the
+    // Only the instance that started the daemon stops it. A second client (a duplicate widget)
+    // adopts the running daemon, and stopping that on exit used to take the
     // panel widget offline until its supervisor noticed.
     Component.onDestruction: {
         if (backendLauncher.startedHere)
@@ -330,8 +330,19 @@ PlasmoidItem {
     property var newsWindow: null
     readonly property bool windowOpen: newsWindow !== null
     readonly property var config: Plasmoid.configuration
-    // The application launcher runs the applet through plasmawindowed, which is a window already.
-    readonly property bool standalone: String(Qt.application.arguments[0] || "").indexOf("plasmawindowed") >= 0
+
+    // The widget's keyboard shortcut (Configure → Keyboard Shortcuts) opens the window, or closes it
+    // when it is in front. A click on the panel icon still opens the popup.
+    activationTogglesExpanded: false
+    Connections {
+        target: Plasmoid
+        function onActivated() {
+            if (root.newsWindow && root.newsWindow.active)
+                root.closeWindow()
+            else
+                root.openWindow()
+        }
+    }
 
     Component {
         id: windowComponent
@@ -1196,7 +1207,7 @@ PlasmoidItem {
             active: !root.windowOpen
             sourceComponent: MainView {
                 applet: root
-                windowed: root.standalone
+                windowed: false
             }
         }
 

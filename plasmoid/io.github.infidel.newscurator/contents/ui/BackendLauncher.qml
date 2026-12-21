@@ -22,8 +22,7 @@ Item {
     // idle | starting | running | already | stopped | no-python | failed | missing
     property string state: "idle"
     property string detail: ""
-    // True only when this instance started the daemon. A second client (a plasmawindowed
-    // instance, a second widget) adopts a running daemon instead, and must not stop it on exit.
+    // True only when this instance started the daemon. A second client (a second widget) adopts a running daemon instead, and must not stop it on exit.
     property bool startedHere: false
     // Channel the widget itself must use, learned from the daemon.
     property int activePort: 0

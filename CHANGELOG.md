@@ -26,6 +26,9 @@ Releases before 1.10.0 are described on the
 - Feeds refresh in parallel, and an OPML import follows feeds in parallel.
 - Adding a feed downloads it once instead of two or three times.
 - The backend deletes cached images that nothing uses after seven days.
+- The widget's keyboard shortcut opens the window. The application menu entry and its
+  `plasmawindowed` launcher are gone; `install.sh` removes the old entries.
+- `docs/API.md`: `POST /api/prefs` takes `{"prefs": {...}}`.
 - Change load opml load from QML XHR based into executable cat based
 
 ### Fixed

@@ -109,6 +109,11 @@ for screen readers.
 
 ## Widget vs Window Mode
 
+**Open in a window** in the list header or the reader toolbar moves the widget into its own window.
+The window belongs to the widget, so no other program runs. To open it with a key, set a shortcut
+under *Configure News Curator → Keyboard Shortcuts*: it opens the window, or closes it when it is in
+front. News Curator has no application menu entry.
+
 | Action | | 
 | --- | --- | 
 | Widget Mode List | ![News Curator running as a widget with the article list](docs/images/widget-mode.png) |

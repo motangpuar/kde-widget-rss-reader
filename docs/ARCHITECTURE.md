@@ -107,8 +107,9 @@ backend.
 
 `MainView.qml` holds the whole interface and `main.qml` holds all state. The popup or
 `NewsWindow.qml` hosts the view, one at a time, inside the same applet instance. There is no second
-process, so nothing is probed or handed over. The window closes when plasmashell restarts. The
-application launcher entry still runs the applet through `plasmawindowed`, as a separate client.
+process, so nothing is probed or handed over, and `plasmawindowed` is not used. The window closes
+when plasmashell restarts. The widget's keyboard shortcut emits `Plasmoid.activated`, which opens
+the window (`activationTogglesExpanded: false`), so there is no application menu entry.
 
 ## Storage
 
