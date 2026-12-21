@@ -191,6 +191,19 @@ class Api:
         self.icons = IconRepair(store)
 
     # ------------------------------------------------------------ serialisers
+    def storage(self) -> dict[str, int]:
+        images = 0
+        folder = fetchmod.cache_dir() / "images"
+        try:
+            for path in folder.iterdir():
+                try:
+                    images += path.stat().st_size
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return {**self.store.storage(), "images_bytes": images}
+
     def state(self) -> dict[str, Any]:
         feeds = self.store.feeds()
         return {
@@ -558,6 +571,8 @@ class Handler(BaseHTTPRequestHandler):
                 results = self.api.probe_urls([(query.get("url") or [""])[0]])
                 self._send(200, results[0] if results
                            else {"url": "", "ok": False, "error": "no url given"})
+            elif route == "/api/storage":
+                self._send(200, self.api.storage())
             elif route == "/api/refresh/status":
                 self._send(200, self.api.refresh.state)
             elif route == "/api/opml":
@@ -631,6 +646,22 @@ class Handler(BaseHTTPRequestHandler):
                 moved = store.move_feeds(cleaned, folder)
                 self._send(200, {"ok": True, "moved": moved, "folder": folder,
                                  "state": self.api.state()})
+            elif route == "/api/feeds/delete-all":
+                # Explicit consent in the body: a stray request must not empty the database.
+                if body.get("confirm") is not True:
+                    self._send(400, {"error": "send {\"confirm\": true} to delete every feed"})
+                    return
+                before = store.storage()["db_bytes"]
+                removed = store.delete_all_feeds()
+                images = 0
+                if store.path == str(config.data_dir() / "curator.db"):
+                    try:
+                        images = fetchmod.sweep_images(store, max_age=0)
+                    except OSError:
+                        images = 0
+                self._send(200, {"ok": True, "removed": removed, "images": images,
+                                 "before": before, "storage": self.api.storage(),
+                                 "state": self.api.state()})
             elif route == "/api/feeds/delete":
                 store.delete_feed(int(body.get("id") or 0))
                 self._send(200, self.api.state())
@@ -674,9 +705,31 @@ class Handler(BaseHTTPRequestHandler):
                 item_id = int(body.get("id") or 0)
                 read = body.get("read")
                 starred = body.get("starred")
+                progress = body.get("progress")
+                if progress is not None and not isinstance(progress, (int, float)):
+                    self._send(400, {"error": "progress must be a number"})
+                    return
                 store.set_item_flags(item_id, None if read is None else bool(read),
-                                     None if starred is None else bool(starred))
+                                     None if starred is None else bool(starred),
+                                     None if progress is None else int(progress))
                 self._send(200, {"ok": True, "counts": store.counts()})
+            elif route == "/api/clean":
+                days = body.get("days", 30)
+                if not isinstance(days, (int, float)) or days < 0:
+                    self._send(400, {"error": "days must be a number of days, 0 or more"})
+                    return
+                before = store.storage()["db_bytes"]
+                removed = store.clean(days)
+                images = 0
+                if store.path == str(config.data_dir() / "curator.db"):
+                    # Only the user's own database knows which cached images are still in use.
+                    try:
+                        images = fetchmod.sweep_images(store, max_age=0)
+                    except OSError:
+                        images = 0
+                self._send(200, {"ok": True, "removed": removed, "images": images,
+                                 "before": before, "storage": self.api.storage(),
+                                 "state": self.api.state()})
             elif route == "/api/mark-all":
                 feed_id = body.get("feed")
                 folder = body.get("folder")

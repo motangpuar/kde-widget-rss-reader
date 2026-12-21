@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -42,12 +43,19 @@ CREATE TABLE IF NOT EXISTS items (
     word_count   INTEGER NOT NULL DEFAULT 0,
     image        TEXT NOT NULL DEFAULT '',
     extract_state TEXT NOT NULL DEFAULT 'none',
+    progress     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (feed_id, guid)
 );
 CREATE INDEX IF NOT EXISTS idx_items_feed_pub ON items (feed_id, published DESC);
 CREATE INDEX IF NOT EXISTS idx_items_unread   ON items (read, published DESC);
 CREATE INDEX IF NOT EXISTS idx_items_starred  ON items (starred, published DESC);
 CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Entries removed by a cleanup. A refresh skips them, or they would return as unread.
+CREATE TABLE IF NOT EXISTS dropped (
+    feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+    guid    TEXT NOT NULL,
+    PRIMARY KEY (feed_id, guid)
+) WITHOUT ROWID;
 """
 
 
@@ -70,6 +78,9 @@ class Store:
         cols = {row[1] for row in self.db.execute("PRAGMA table_info(feeds)")}
         if "icon" not in cols:
             self.db.execute("ALTER TABLE feeds ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
+        item_cols = {row[1] for row in self.db.execute("PRAGMA table_info(items)")}
+        if "progress" not in item_cols:
+            self.db.execute("ALTER TABLE items ADD COLUMN progress INTEGER NOT NULL DEFAULT 0")
         # Undated items were stored as 0 before 1.11, which sorted them last and pruned them first.
         self.db.execute("UPDATE items SET published = fetched WHERE published <= 0")
 
@@ -197,8 +208,17 @@ class Store:
         if max_items > 0:
             # Entries past the limit would be inserted, pruned and re-inserted on every refresh.
             rows = sorted(rows, key=lambda row: -row["published"])[:max_items]
+        current = [row["guid"] for row in rows]
         with self._lock:
             try:
+                dropped = {r[0] for r in self.db.execute(
+                    "SELECT guid FROM dropped WHERE feed_id = ?", (feed_id,))}
+                if dropped:
+                    rows = [row for row in rows if row["guid"] not in dropped]
+                    # A guid that left the feed cannot come back; forget it.
+                    self.db.execute(
+                        f"DELETE FROM dropped WHERE feed_id = ? AND guid NOT IN "
+                        f"({','.join('?' * len(current)) or 'NULL'})", (feed_id, *current))
                 before = self._guids(feed_id)
                 self.db.executemany(
                     """INSERT INTO items (feed_id, guid, url, title, author, summary, content,
@@ -291,7 +311,7 @@ class Store:
                 params.extend([before[0], before[0], before[1]])
             rows = self.db.execute(
                 "SELECT i.id, i.feed_id, i.url, i.title, i.author, i.summary, i.published, "
-                "i.read, i.starred, i.image, f.title AS feed_title, f.folder AS folder "
+                "i.read, i.starred, i.image, i.progress, f.title AS feed_title, f.folder AS folder "
                 + base
                 + "ORDER BY i.published DESC, i.id DESC LIMIT ? OFFSET ?",
                 (*params, limit, offset),
@@ -307,9 +327,13 @@ class Store:
             ).fetchone()
         return dict(row) if row else None
 
-    def set_item_flags(self, item_id: int, read: bool | None = None, starred: bool | None = None) -> None:
+    def set_item_flags(self, item_id: int, read: bool | None = None, starred: bool | None = None,
+                       progress: int | None = None) -> None:
         sets: list[str] = []
         params: list[Any] = []
+        if progress is not None:
+            sets.append("progress = ?")
+            params.append(max(0, min(100, int(progress))))
         if read is not None:
             sets.append("read = ?")
             params.append(1 if read else 0)
@@ -385,6 +409,45 @@ class Store:
             total = int(self.db.execute("SELECT COUNT(*) FROM items").fetchone()[0])
             feeds = int(self.db.execute("SELECT COUNT(*) FROM feeds").fetchone()[0])
         return {"unread": unread, "starred": starred, "all": total, "feeds": feeds}
+
+    def clean(self, older_than_days: float = 30) -> int:
+        """Delete read, unstarred items older than the cutoff, then compact the file.
+
+        Their guids go to ``dropped`` so the next refresh does not add them again as unread.
+        """
+        cutoff = time.time() - max(0.0, float(older_than_days)) * 86400
+        where = "read = 1 AND starred = 0 AND published < ?"
+        with self._lock:
+            self.db.execute(
+                f"INSERT OR IGNORE INTO dropped (feed_id, guid) SELECT feed_id, guid FROM items WHERE {where}",
+                (cutoff,))
+            removed = int(self.db.execute(f"DELETE FROM items WHERE {where}", (cutoff,)).rowcount or 0)
+            self.db.commit()
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.execute("VACUUM")
+        return removed
+
+    def delete_all_feeds(self) -> int:
+        """Remove every feed with its items, then compact the file. Prefs stay."""
+        with self._lock:
+            removed = int(self.db.execute("DELETE FROM feeds").rowcount or 0)
+            self.db.commit()
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.execute("VACUUM")
+        return removed
+
+    def storage(self) -> dict[str, int]:
+        """Size of the database files and how many items a cleanup could remove."""
+        size = 0
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                size += os.path.getsize(self.path + suffix)
+            except OSError:
+                pass
+        with self._lock:
+            read = int(self.db.execute(
+                "SELECT COUNT(*) FROM items WHERE read = 1 AND starred = 0").fetchone()[0])
+        return {"db_bytes": size, "read_items": read}
 
     def folders(self) -> list[str]:
         with self._lock:

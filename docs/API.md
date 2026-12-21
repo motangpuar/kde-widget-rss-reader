@@ -32,6 +32,7 @@ GET  /api/items?view=&feed=&folder=&q=&limit=&before=&offset=
 GET  /api/item?id=1&read=1    article detail with blocks
 GET  /api/thumb?id=1          cached thumbnail bytes
 GET  /api/refresh/status      background refresh progress
+GET  /api/storage             {db_bytes, images_bytes, read_items}
 GET  /api/discover?url=       {ok, direct, candidates[{url, title, icon, entries, existing}]}
 GET  /api/validate?url=       {ok, title, entries, empty, error, existing}
 GET  /api/opml                OPML export
@@ -51,11 +52,13 @@ finished}`.
 POST /api/feeds               {"url": "https://lwn.net/headlines/rss", "folder": "Tech"}
 POST /api/feeds/bulk          {"urls": [...], "folder": ""} → {ok, added, results, state}
 POST /api/feeds/delete        {"id": 1}
+POST /api/feeds/delete-all    {"confirm": true} → {ok, removed, images, before, storage, state}
 POST /api/feeds/update        {"id": 1, "title": "...", "folder": "...", "enabled": 1}
 POST /api/feeds/move          {"ids": [1, 2], "folder": "Tech"} → {ok, moved, folder, state}
                               (API only; the applet moves one feed at a time)
 POST /api/validate            {"urls": [...]} → {results: [{ok, title, entries, error, existing}]}
-POST /api/item                {"id": 1, "read": 1} or {"id": 1, "starred": 1}
+POST /api/item                {"id": 1, "read": 1} or {"id": 1, "starred": 1} or {"id": 1, "progress": 45}
+POST /api/clean               {"days": 30} → {ok, removed, images, before, storage, state}
 POST /api/mark-all            {} or {"feed": 1} or {"folder": "Tech"}, plus optional "q": "search text"
                               → {ok, changed, ids, state}; send ids to mark-unread to undo
 POST /api/mark-unread         {} or {"feed": 1} or {"folder": "Tech"} or {"ids": [1, 2]}
@@ -67,6 +70,14 @@ POST /api/extract             {"id": 1}    force re-extraction
 POST /api/icons/refresh       {}           re-discover every feed icon, progress in /api/state
 POST /api/shutdown            {"ok": true, "stopping": true, "pid": 1234}
 ```
+
+`progress` is how far the reader got, 0 to 100 (values outside are clamped). Item rows in
+`/api/items` and the detail from `/api/item` carry it.
+
+`POST /api/clean` deletes read, unstarred items published more than `days` ago (0 = any age), deletes
+cached images nothing refers to, and runs `VACUUM`. The removed guids go to the `dropped` table so a
+later refresh does not add them again as unread; a guid leaves that table once its feed no longer
+lists it. `before` is the database size in bytes before the cleanup.
 
 `POST /api/feeds/update` with a `url` re-probes the address first and rejects the change when
 another subscription already points at it.

@@ -263,6 +263,65 @@ class ApiTests(unittest.TestCase):
         _, unread = self.get("/api/items?view=unread")
         self.assertEqual(unread["total"], 0)
 
+    def test_reading_progress_is_kept_and_listed(self):
+        self.add_feed()
+        _, listing = self.get("/api/items?view=unread")
+        item_id = listing["items"][0]["id"]
+        self.assertEqual(listing["items"][0]["progress"], 0)
+        status, _ = self.post("/api/item", {"id": item_id, "progress": 42.7})
+        self.assertEqual(status, 200)
+        _, listing = self.get("/api/items?view=unread")
+        row = [i for i in listing["items"] if i["id"] == item_id][0]
+        self.assertEqual(row["progress"], 42)
+        self.post("/api/item", {"id": item_id, "progress": 250})
+        _, detail = self.get(f"/api/item?id={item_id}")
+        self.assertEqual(detail["progress"], 100)
+        status, _ = self.post("/api/item", {"id": item_id, "progress": "half"})
+        self.assertEqual(status, 400)
+
+    def test_clean_removes_old_read_items_for_good(self):
+        feed_id = self.add_feed()
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual(listing["total"], 2)
+        first, second = listing["items"][0]["id"], listing["items"][1]["id"]
+        self.post("/api/item", {"id": first, "read": True})
+        self.post("/api/item", {"id": second, "read": True, "starred": True})
+        status, body = self.post("/api/clean", {"days": 0})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["removed"], 1, "the starred item stays")
+        self.assertIn("db_bytes", body["storage"])
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual([i["id"] for i in listing["items"]], [second])
+        # The feed still lists the removed entry; a refresh must not bring it back.
+        _, body = self.post("/api/refresh", {"feed": feed_id})
+        self.assertTrue(body["started"])
+        for _ in range(50):
+            _, status_body = self.get("/api/refresh/status")
+            if not status_body["running"]:
+                break
+            threading.Event().wait(0.05)
+        self.assertFalse(status_body["running"])
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual(listing["total"], 1)
+        status, _ = self.post("/api/clean", {"days": -1})
+        self.assertEqual(status, 400)
+        _, storage = self.get("/api/storage")
+        self.assertEqual(storage["read_items"], 0)
+
+    def test_delete_all_feeds_needs_consent(self):
+        self.add_feed()
+        status, _ = self.post("/api/feeds/delete-all", {})
+        self.assertEqual(status, 400)
+        status, body = self.post("/api/feeds/delete-all", {"confirm": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["removed"], 1)
+        self.assertEqual(body["state"]["counts"]["feeds"], 0)
+        self.assertEqual(body["state"]["counts"]["all"], 0)
+        # Following the same feed again starts clean: nothing is held back as dropped.
+        self.add_feed()
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual(listing["total"], 2)
+
     def test_mark_unread_undoes_a_sweep(self):
         feed_id = self.add_feed()
         _, listing = self.get("/api/items?view=unread")
