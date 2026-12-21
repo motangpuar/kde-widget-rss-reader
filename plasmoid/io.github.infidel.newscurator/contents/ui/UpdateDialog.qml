@@ -21,6 +21,10 @@ Item {
     property bool loading: false
     property string errorText: ""
 
+    Accessible.role: Accessible.Dialog
+    Accessible.name: i18n("News Curator %1", dialog.version)
+    onVisibleChanged: if (visible) openButton.forceActiveFocus()
+
     signal openRequested()
     signal skipRequested()
     signal dismissed()
@@ -37,24 +41,24 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: 0.45
+        opacity: 0.3
         MouseArea {
             anchors.fill: parent
             onClicked: dialog.dismissed()
         }
     }
 
-    Rectangle {
+    Kirigami.ShadowedRectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - Kirigami.Units.gridUnit,
                         Kirigami.Units.gridUnit * 24)
         height: Math.min(parent.height - Kirigami.Units.gridUnit,
                          body.implicitHeight + Kirigami.Units.gridUnit * 2)
-        radius: Kirigami.Units.smallSpacing + 2
+        radius: Kirigami.Units.smallSpacing * 3
         color: Kirigami.Theme.backgroundColor
-        border.width: 1
-        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                              Kirigami.Theme.textColor.b, 0.35)
+        shadow.size: Kirigami.Units.gridUnit * 1.5
+        shadow.yOffset: 4
+        shadow.color: Qt.rgba(0, 0, 0, 0.3)
 
         ColumnLayout {
             id: body
@@ -79,10 +83,11 @@ Item {
                     elide: Text.ElideRight
                 }
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Close")
                     icon.name: "dialog-cancel"
                     display: AbstractButton.IconOnly
                     onClicked: dialog.dismissed()
-                    PlasmaComponents3.ToolTip { text: i18n("Close") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
             }
 
@@ -180,6 +185,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
                 PlasmaComponents3.Button {
+                    id: openButton
                     text: i18n("Open release page")
                     icon.name: "cloud-download"
                     onClicked: dialog.openRequested()

@@ -20,8 +20,14 @@ for arg in "$@"; do
     esac
 done
 
-if ! command -v kpackagetool6 >/dev/null 2>&1 && command -v distrobox-host-exec >/dev/null 2>&1; then
-    exec distrobox-host-exec bash "$PROJECT_DIR/uninstall.sh" "$@"
+# A container can have its own kpackagetool6, which installs into the container's home.
+if [ -e /run/.containerenv ] || ! command -v kpackagetool6 >/dev/null 2>&1; then
+    # Some containers replace distrobox-host-exec with a stub that exits 0 and runs nothing.
+    if [ "$(distrobox-host-exec echo ok 2>/dev/null | tr -d '\r')" = ok ]; then
+        exec distrobox-host-exec bash "$PROJECT_DIR/uninstall.sh" "$@"
+    elif command -v host-spawn >/dev/null 2>&1; then
+        exec host-spawn -no-pty bash "$PROJECT_DIR/uninstall.sh" "$@"
+    fi
 fi
 
 log() { printf '  %s\n' "$*"; }
@@ -76,6 +82,7 @@ if command -v kpackagetool6 >/dev/null 2>&1; then
     log "applet removed"
 fi
 
+# Menu entries written by versions up to 1.11.0.
 rm -f "$HOME/.local/share/applications/io.github.infidel.newscurator.desktop"
 rm -f "$HOME/.local/share/applications/org.kde.plasmawindowed.desktop"
 rm -f "$ICON_DIR/newscurator.svg" "$ICON_DIR/newscurator-symbolic.svg"

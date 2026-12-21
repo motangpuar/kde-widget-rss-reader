@@ -263,6 +263,65 @@ class ApiTests(unittest.TestCase):
         _, unread = self.get("/api/items?view=unread")
         self.assertEqual(unread["total"], 0)
 
+    def test_reading_progress_is_kept_and_listed(self):
+        self.add_feed()
+        _, listing = self.get("/api/items?view=unread")
+        item_id = listing["items"][0]["id"]
+        self.assertEqual(listing["items"][0]["progress"], 0)
+        status, _ = self.post("/api/item", {"id": item_id, "progress": 42.7})
+        self.assertEqual(status, 200)
+        _, listing = self.get("/api/items?view=unread")
+        row = [i for i in listing["items"] if i["id"] == item_id][0]
+        self.assertEqual(row["progress"], 42)
+        self.post("/api/item", {"id": item_id, "progress": 250})
+        _, detail = self.get(f"/api/item?id={item_id}")
+        self.assertEqual(detail["progress"], 100)
+        status, _ = self.post("/api/item", {"id": item_id, "progress": "half"})
+        self.assertEqual(status, 400)
+
+    def test_clean_removes_old_read_items_for_good(self):
+        feed_id = self.add_feed()
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual(listing["total"], 2)
+        first, second = listing["items"][0]["id"], listing["items"][1]["id"]
+        self.post("/api/item", {"id": first, "read": True})
+        self.post("/api/item", {"id": second, "read": True, "starred": True})
+        status, body = self.post("/api/clean", {"days": 0})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["removed"], 1, "the starred item stays")
+        self.assertIn("db_bytes", body["storage"])
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual([i["id"] for i in listing["items"]], [second])
+        # The feed still lists the removed entry; a refresh must not bring it back.
+        _, body = self.post("/api/refresh", {"feed": feed_id})
+        self.assertTrue(body["started"])
+        for _ in range(50):
+            _, status_body = self.get("/api/refresh/status")
+            if not status_body["running"]:
+                break
+            threading.Event().wait(0.05)
+        self.assertFalse(status_body["running"])
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual(listing["total"], 1)
+        status, _ = self.post("/api/clean", {"days": -1})
+        self.assertEqual(status, 400)
+        _, storage = self.get("/api/storage")
+        self.assertEqual(storage["read_items"], 0)
+
+    def test_delete_all_feeds_needs_consent(self):
+        self.add_feed()
+        status, _ = self.post("/api/feeds/delete-all", {})
+        self.assertEqual(status, 400)
+        status, body = self.post("/api/feeds/delete-all", {"confirm": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["removed"], 1)
+        self.assertEqual(body["state"]["counts"]["feeds"], 0)
+        self.assertEqual(body["state"]["counts"]["all"], 0)
+        # Following the same feed again starts clean: nothing is held back as dropped.
+        self.add_feed()
+        _, listing = self.get("/api/items?view=all")
+        self.assertEqual(listing["total"], 2)
+
     def test_mark_unread_undoes_a_sweep(self):
         feed_id = self.add_feed()
         _, listing = self.get("/api/items?view=unread")
@@ -308,6 +367,90 @@ class ApiTests(unittest.TestCase):
         status, body = self.post("/api/feeds/move", {"ids": [9999], "folder": "x"})
         self.assertEqual(status, 404)
         self.assertIn("no such feed", body["error"])
+
+    def test_undo_by_ids_leaves_earlier_reads_alone(self):
+        _, body = self.post("/api/feeds", {"url": "https://example.org/feed"})
+        rows = self.store.items(view="all")[0]
+        self.store.set_item_flags(rows[0]["id"], read=True)
+        _, body = self.post("/api/mark-all", {})
+        self.assertEqual(body["ids"], [rows[1]["id"]])
+        _, body = self.post("/api/mark-unread", {"ids": body["ids"]})
+        self.assertEqual(body["changed"], 1)
+        self.assertEqual(self.store.item(rows[0]["id"])["read"], 1)
+
+    def test_empty_id_list_touches_nothing(self):
+        self.post("/api/feeds", {"url": "https://example.org/feed"})
+        self.post("/api/mark-all", {})
+        status, body = self.post("/api/mark-unread", {"ids": []})
+        self.assertEqual((status, body["changed"]), (200, 0))
+        self.assertEqual(self.store.counts()["unread"], 0)
+
+    def test_mark_all_respects_the_search(self):
+        self.post("/api/feeds", {"url": "https://example.org/feed"})
+        _, body = self.post("/api/mark-all", {"q": "First"})
+        self.assertEqual(body["changed"], 1)
+        self.assertEqual([r["title"] for r in self.store.items()[0]], ["Second post"])
+
+    def test_next_page_survives_reads(self):
+        feed_id = self.store.add_feed("https://p.example/feed", "P", "")
+        self.store.upsert_items(
+            feed_id, [{"guid": str(n), "title": str(n), "published": 1000.5 + n // 2}
+                      for n in range(30)], 0)
+        _, first = self.get("/api/items?view=unread&limit=10")
+        self.assertTrue(first["more"])
+        for row in first["items"][:5]:
+            self.store.set_item_flags(row["id"], read=True)
+        seen = [row["id"] for row in first["items"]]
+        page = first
+        while page["more"]:
+            last = page["items"][-1]
+            _, page = self.get(f"/api/items?view=unread&limit=10&before={last['published']},{last['id']}")
+            seen += [row["id"] for row in page["items"]]
+        self.assertEqual(len(seen), 30)
+        self.assertEqual(len(set(seen)), 30)
+
+    def test_undated_items_keep_feed_order_and_first_date(self):
+        feed_id = self.store.add_feed("https://u.example/feed", "U", "")
+        self.store.upsert_items(feed_id, [{"guid": "old", "published": 10}], 3)
+        entries = [{"guid": "a"}, {"guid": "b"}]
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 3), 2)
+        first = self.store.items(feed_id=feed_id, view="all")[0]
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 3), 0)
+        again = self.store.items(feed_id=feed_id, view="all")[0]
+        self.assertEqual([r["id"] for r in first], [r["id"] for r in again])
+        self.assertEqual([r["published"] for r in first], [r["published"] for r in again])
+        self.assertEqual(first[-1]["published"], 10)
+        self.assertGreater(first[0]["published"], first[1]["published"])
+
+    def test_feed_longer_than_the_limit_is_stable(self):
+        feed_id = self.store.add_feed("https://l.example/feed", "L", "")
+        entries = [{"guid": str(n)} for n in range(20)]
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 5), 5)
+        self.store.mark_all_read()
+        self.assertEqual(self.store.upsert_items(feed_id, entries, 5), 0)
+        self.assertEqual(self.store.counts()["unread"], 0)
+
+    def test_bad_opml_is_a_client_error(self):
+        status, body = self.post("/api/opml", {"opml": "<opml><broken"})
+        self.assertEqual(status, 400)
+        self.assertIn("not an OPML file", body["error"])
+
+    def test_adding_a_feed_downloads_it_once(self):
+        with mock.patch("knewsd.fetch.http_get", return_value={
+                "status": 200, "body": FEED, "url": "https://once.example/feed",
+                "headers": {}}) as get, mock.patch("knewsd.fetch.store_feed_icon"):
+            self.post("/api/feeds", {"url": "https://once.example/feed"})
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(self.store.counts()["all"], 2)
+
+    def test_pruning_keeps_starred_items(self):
+        feed_id = self.store.add_feed("https://s.example/feed", "S", "")
+        for number in range(1, 6):
+            self.store.upsert_items(feed_id, [{"guid": str(number), "published": number}], 2)
+            if number == 1:
+                self.store.set_item_flags(self.store.items()[0][0]["id"], starred=True)
+        rows = self.store.items(feed_id=feed_id, view="all")[0]
+        self.assertEqual([r["published"] for r in rows], [5.0, 4.0, 1.0])
 
     def test_mark_unread_by_ids_and_scope_validation(self):
         feed_id = self.add_feed()

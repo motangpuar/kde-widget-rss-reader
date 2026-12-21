@@ -135,6 +135,16 @@ class FeedParseTests(unittest.TestCase):
         self.assertEqual({e["url"]: e["folder"] for e in again}["https://a"], "Tech")
 
 
+class XhtmlContentTests(unittest.TestCase):
+    def test_atom_xhtml_content_keeps_its_markup(self):
+        parsed = feeds.parse_feed(
+            b'<feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><entry><id>1</id>'
+            b'<title>e</title><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">'
+            b'<p>Body <b>text</b></p><br/></div></content></entry></feed>', "http://x/")
+        self.assertEqual(parsed["entries"][0]["content"],
+                         "<div><p>Body <b>text</b></p><br></div>")
+
+
 if __name__ == "__main__":
     unittest.main()
 

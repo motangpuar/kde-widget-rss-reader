@@ -24,6 +24,13 @@
     <entry name="socketPath" type="String">
       <default></default>
     </entry>
+    <!-- Last size of the reading window; 0 means the default size. -->
+    <entry name="windowWidth" type="Int">
+      <default>0</default>
+    </entry>
+    <entry name="windowHeight" type="Int">
+      <default>0</default>
+    </entry>
     <!-- Update check: one GitHub API request per day, opt-out, never installs anything. -->
     <entry name="updateCheck" type="Bool">
       <default>true</default>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import queue
 import socket
 import socketserver
 import sys
@@ -64,7 +65,9 @@ def save_opml(store: Store, raw_path: str) -> dict[str, Any]:
 
 
 class RefreshManager:
-    """Serialises feed refreshes and exposes progress for UI polling."""
+    """Runs one refresh at a time, several feeds in parallel, with progress for UI polling."""
+
+    WORKERS = 6
 
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -75,30 +78,64 @@ class RefreshManager:
 
     def start(self, feed_id: int | None = None,
               feeds: list[dict[str, Any]] | None = None) -> bool:
-        if self.state["running"]:
-            return False
         if feeds is None:
             feeds = self.store.feeds(enabled_only=True) if feed_id is None else [self.store.feed(feed_id)]
         feeds = [f for f in feeds if f]
         if not feeds:
             return False
-        self.state = {"running": True, "done": 0, "total": len(feeds), "new": 0,
-                      "errors": [], "finished": 0}
+        with self._lock:
+            if self.state["running"]:
+                return False
+            self.state = {"running": True, "done": 0, "total": len(feeds), "new": 0,
+                          "errors": [], "finished": 0}
         self._thread = threading.Thread(target=self._run, args=(feeds,), daemon=True)
         self._thread.start()
         return True
 
     def _run(self, feeds: list[dict[str, Any]]) -> None:
-        with self._lock:
+        try:
             max_items = int(self.store.prefs().get("max_items_per_feed", 300))
+            jobs: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
             for feed in feeds:
-                result = fetchmod.refresh_feed(self.store, feed, max_items)
+                jobs.put(feed)
+            # Plain daemon threads: the interpreter joins ThreadPoolExecutor workers at exit, so a
+            # slow site would hold up the daemon's shutdown.
+            workers = [threading.Thread(target=self._work, args=(jobs, max_items), daemon=True)
+                       for _ in range(min(self.WORKERS, len(feeds)))]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join()
+        finally:
+            # A flag left True blocks every later refresh until the daemon restarts.
+            self.state["finished"] = time.time()
+            self.state["running"] = False
+
+    def _work(self, jobs: queue.SimpleQueue[dict[str, Any]], max_items: int) -> None:
+        while True:
+            try:
+                feed = jobs.get_nowait()
+            except queue.Empty:
+                return
+            result = self._refresh_one(feed, max_items)
+            with self._lock:
                 self.state["done"] += 1
                 self.state["new"] += int(result.get("new") or 0)
                 if not result.get("ok"):
                     self.state["errors"].append(f"{result['feed']}: {result.get('error')}")
-            self.state["running"] = False
-            self.state["finished"] = time.time()
+
+    def _refresh_one(self, feed: dict[str, Any], max_items: int) -> dict[str, Any]:
+        """Refresh one feed; an unexpected error is that feed's result, not the run's end."""
+        name = feed["title"] or feed["url"]
+        try:
+            return fetchmod.refresh_feed(self.store, feed, max_items)
+        except Exception as exc:  # noqa: BLE001 - one bad feed must not stop the others
+            if self.store.feed(feed["id"]) is None:
+                return {"feed": name, "ok": True, "new": 0}  # deleted during the refresh
+            error = f"{type(exc).__name__}: {exc}"
+            # Stamp last_fetch too, or the feed stays due and is retried every 30 s.
+            self.store.update_feed(feed["id"], last_fetch=time.time(), last_error=error[:300])
+            return {"feed": name, "ok": False, "error": error}
 
 
 class IconRepair:
@@ -152,35 +189,21 @@ class Api:
         self.store = store
         self.refresh = RefreshManager(store)
         self.icons = IconRepair(store)
-        # Handover slot for "open in a window": the panel instance posts what it is looking at,
-        # the window instance reads it once on start. Process memory, so it cannot go stale on
-        # disk and it disappears with the daemon.
-        self.window_state: dict[str, Any] = {}
-
-    def window_state_get(self) -> dict[str, Any]:
-        return {"state": dict(self.window_state)}
-
-    def window_state_set(self, body: dict[str, Any]) -> dict[str, Any]:
-        view = str(body.get("view") or "unread")
-        if view not in ("unread", "starred", "all"):
-            view = "unread"
-        try:
-            feed = int(body.get("feed") or 0)
-        except (TypeError, ValueError):
-            feed = 0
-        try:
-            item = int(body.get("item") or 0)
-        except (TypeError, ValueError):
-            item = 0
-        self.window_state = {
-            "view": view,
-            "feed": max(0, feed),
-            "folder": str(body.get("folder") or ""),
-            "item": max(0, item),
-        }
-        return {"ok": True, "state": dict(self.window_state)}
 
     # ------------------------------------------------------------ serialisers
+    def storage(self) -> dict[str, int]:
+        images = 0
+        folder = fetchmod.cache_dir() / "images"
+        try:
+            for path in folder.iterdir():
+                try:
+                    images += path.stat().st_size
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return {**self.store.storage(), "images_bytes": images}
+
     def state(self) -> dict[str, Any]:
         feeds = self.store.feeds()
         return {
@@ -231,6 +254,18 @@ class Api:
                 item["title"] = item["title"] or known[item["url"]]
         return results
 
+    def add_feeds(self, entries: list[dict[str, str]]) -> list[dict[str, Any]]:
+        """Follow several addresses in parallel; one result per entry, in order."""
+        def add(entry: dict[str, str]) -> dict[str, Any]:
+            try:
+                return fetchmod.add_feed(self.store, entry["url"], entry.get("folder", ""),
+                                         entry.get("title", ""))
+            except Exception as exc:  # noqa: BLE001 - report per address
+                return {"url": entry["url"], "error": str(exc)}
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return list(pool.map(add, entries))
+
     def item_list(self, query: dict[str, list[str]]) -> dict[str, Any]:
         def one(name: str, default: str = "") -> str:
             return (query.get(name) or [default])[0]
@@ -239,17 +274,21 @@ class Api:
         view = one("view", "unread")
         limit = min(max(int(one("limit", "120") or 120), 1), 400)
         offset = max(int(one("offset", "0") or 0), 0)
+        published, _, last_id = one("before").partition(",")
         rows, total = self.store.items(
             feed_id=int(feed_id) if feed_id else None,
             folder=one("folder") or None,
             view=view,
             query=one("q"),
-            limit=limit,
+            limit=limit + 1,  # one extra row tells whether another page exists
             offset=offset,
+            before=(float(published), int(last_id)) if published else None,
         )
+        more = len(rows) > limit
+        rows = rows[:limit]
         for row in rows:
             row["thumb"] = bool(row.pop("image", ""))
-        return {"items": rows, "total": total, "offset": offset}
+        return {"items": rows, "total": total, "offset": offset, "more": more}
 
     def item_detail(self, query: dict[str, list[str]]) -> dict[str, Any]:
         item_id = int((query.get("id") or ["0"])[0])
@@ -312,6 +351,8 @@ class Runtime:
         self.port = 0
         self.socket = ""
         self.servers: list[ThreadingHTTPServer] = []
+        # One Api for every listener, so refresh and icon jobs have a single progress state.
+        self.api: Api | None = None
         self.stopped = threading.Event()
 
     def touch(self) -> None:
@@ -524,14 +565,14 @@ class Handler(BaseHTTPRequestHandler):
                     self._error(404, "no thumbnail")
                 else:
                     self._send(200, result[0], result[1])
-            elif route == "/api/window-state":
-                self._send(200, self.api.window_state_get())
             elif route == "/api/discover":
                 self._send(200, self.api.discover(query))
             elif route == "/api/validate":
                 results = self.api.probe_urls([(query.get("url") or [""])[0]])
                 self._send(200, results[0] if results
                            else {"url": "", "ok": False, "error": "no url given"})
+            elif route == "/api/storage":
+                self._send(200, self.api.storage())
             elif route == "/api/refresh/status":
                 self._send(200, self.api.refresh.state)
             elif route == "/api/opml":
@@ -575,16 +616,11 @@ class Handler(BaseHTTPRequestHandler):
                 urls = body.get("urls")
                 if isinstance(urls, str):
                     urls = [urls]
-                results = []
-                for raw in list(urls or [])[:50]:
-                    url = str(raw or "").strip()
-                    if not url:
-                        continue
-                    try:
-                        feed = fetchmod.add_feed(store, url, folder, "")
-                        results.append({"url": url, "ok": True, "feed": feed})
-                    except Exception as exc:  # noqa: BLE001 - report per url
-                        results.append({"url": url, "ok": False, "error": str(exc)})
+                wanted = [url for raw in list(urls or [])[:50] if (url := str(raw or "").strip())]
+                added = self.api.add_feeds([{"url": url, "folder": folder} for url in wanted])
+                results = [{"url": url, "ok": False, "error": feed["error"]} if "error" in feed
+                           else {"url": url, "ok": True, "feed": feed}
+                           for url, feed in zip(wanted, added)]
                 self._send(200, {"ok": True,
                                  "added": len([r for r in results if r["ok"]]),
                                  "results": results,
@@ -609,6 +645,22 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 moved = store.move_feeds(cleaned, folder)
                 self._send(200, {"ok": True, "moved": moved, "folder": folder,
+                                 "state": self.api.state()})
+            elif route == "/api/feeds/delete-all":
+                # Explicit consent in the body: a stray request must not empty the database.
+                if body.get("confirm") is not True:
+                    self._send(400, {"error": "send {\"confirm\": true} to delete every feed"})
+                    return
+                before = store.storage()["db_bytes"]
+                removed = store.delete_all_feeds()
+                images = 0
+                if store.path == str(config.data_dir() / "curator.db"):
+                    try:
+                        images = fetchmod.sweep_images(store, max_age=0)
+                    except OSError:
+                        images = 0
+                self._send(200, {"ok": True, "removed": removed, "images": images,
+                                 "before": before, "storage": self.api.storage(),
                                  "state": self.api.state()})
             elif route == "/api/feeds/delete":
                 store.delete_feed(int(body.get("id") or 0))
@@ -653,14 +705,38 @@ class Handler(BaseHTTPRequestHandler):
                 item_id = int(body.get("id") or 0)
                 read = body.get("read")
                 starred = body.get("starred")
+                progress = body.get("progress")
+                if progress is not None and not isinstance(progress, (int, float)):
+                    self._send(400, {"error": "progress must be a number"})
+                    return
                 store.set_item_flags(item_id, None if read is None else bool(read),
-                                     None if starred is None else bool(starred))
+                                     None if starred is None else bool(starred),
+                                     None if progress is None else int(progress))
                 self._send(200, {"ok": True, "counts": store.counts()})
+            elif route == "/api/clean":
+                days = body.get("days", 30)
+                if not isinstance(days, (int, float)) or days < 0:
+                    self._send(400, {"error": "days must be a number of days, 0 or more"})
+                    return
+                before = store.storage()["db_bytes"]
+                removed = store.clean(days)
+                images = 0
+                if store.path == str(config.data_dir() / "curator.db"):
+                    # Only the user's own database knows which cached images are still in use.
+                    try:
+                        images = fetchmod.sweep_images(store, max_age=0)
+                    except OSError:
+                        images = 0
+                self._send(200, {"ok": True, "removed": removed, "images": images,
+                                 "before": before, "storage": self.api.storage(),
+                                 "state": self.api.state()})
             elif route == "/api/mark-all":
                 feed_id = body.get("feed")
                 folder = body.get("folder")
-                changed = store.mark_all_read(int(feed_id) if feed_id else None, folder or None)
-                self._send(200, {"ok": True, "changed": changed, "state": self.api.state()})
+                ids = store.mark_all_read(int(feed_id) if feed_id else None, folder or None,
+                                          str(body.get("q") or ""))
+                self._send(200, {"ok": True, "changed": len(ids), "ids": ids,
+                                 "state": self.api.state()})
             elif route == "/api/mark-unread":
                 feed_id = body.get("feed")
                 folder = body.get("folder")
@@ -670,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 changed = store.mark_unread(int(feed_id) if feed_id else None,
                                             folder or None,
-                                            [int(i) for i in ids] if ids else None)
+                                            None if ids is None else [int(i) for i in ids])
                 self._send(200, {"ok": True, "changed": changed, "state": self.api.state()})
             elif route == "/api/icons/refresh":
                 started = self.api.icons.start()
@@ -679,8 +755,6 @@ class Handler(BaseHTTPRequestHandler):
                 feed_id = body.get("feed")
                 started = self.api.refresh.start(int(feed_id) if feed_id else None)
                 self._send(200, {"started": started, "status": self.api.refresh.state})
-            elif route == "/api/window-state":
-                self._send(200, self.api.window_state_set(body))
             elif route == "/api/prefs":
                 prefs = body.get("prefs") or {}
                 self._send(200, {"prefs": store.set_prefs(dict(prefs)) if isinstance(prefs, dict) else store.prefs()})
@@ -691,13 +765,7 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Timer(0.2, self.runtime.stop).start()
             elif route == "/api/opml":
                 text = str(body.get("opml") or "")
-                added = []
-                for entry in feedmod.parse_opml(text):
-                    try:
-                        added.append(fetchmod.add_feed(store, entry["url"], entry["folder"],
-                                                       entry["title"]))
-                    except fetchmod.FetchError as exc:
-                        added.append({"url": entry["url"], "error": str(exc)})
+                added = self.api.add_feeds(feedmod.parse_opml(text))
                 self._send(200, {"ok": True, "imported": added, "state": self.api.state()})
             elif route == "/api/opml/save":
                 self._send(200, save_opml(store, str(body.get("path") or "")))
@@ -726,14 +794,11 @@ class Handler(BaseHTTPRequestHandler):
 class AutoRefresher(threading.Thread):
     """Background refresh on the configured interval.
 
-    Due-ness is stored as wall clock (``feeds.last_fetch``), but wall clock moves without time
-    passing — suspend, resume, NTP steps. A three hour sleep would therefore make every feed look
-    overdue and fire a full refresh burst on resume. The loop tracks the drift between the
-    monotonic clock and the wall clock and folds it into ``_skew``, so only elapsed *running*
-    time counts.
+    ``feeds.last_fetch`` is wall clock, which moves without time passing: suspend, resume, NTP
+    steps. The loop reads it once, to age a feed it has not seen before. From then on it ages the
+    feed on the monotonic clock and restarts at zero whenever ``last_fetch`` changes, so only
+    elapsed *running* time counts and a clock jump neither triggers nor delays a refresh.
     """
-
-    JUMP_TOLERANCE = 60.0  # seconds of unexplained wall-clock drift that count as a jump
 
     def __init__(self, store: Store, manager: RefreshManager,
                  clock: Callable[[], float] = time.monotonic,
@@ -745,23 +810,24 @@ class AutoRefresher(threading.Thread):
         self.clock = clock
         self.wall = wall
         self._stop = stop or threading.Event()
-        self._mono = clock()
-        self._wall = wall()
-        self._skew = 0.0
-
-    def _observe_clock(self) -> None:
-        mono, wall = self.clock(), self.wall()
-        drift = (wall - self._wall) - (mono - self._mono)
-        if abs(drift) > self.JUMP_TOLERANCE:
-            self._skew += drift
-        self._mono, self._wall = mono, wall
+        # feed id -> (last_fetch, monotonic time at which the feed's age was zero)
+        self._seen: dict[int, tuple[float, float]] = {}
 
     def due(self, feeds: list[dict[str, Any]], minutes: int) -> list[dict[str, Any]]:
-        now = self.wall() - self._skew
-        return [f for f in feeds if now - float(f["last_fetch"] or 0) >= minutes * 60]
+        mono, wall = self.clock(), self.wall()
+        seen: dict[int, tuple[float, float]] = {}
+        for feed in feeds:
+            fetched = float(feed["last_fetch"] or 0)
+            known = self._seen.get(feed["id"])
+            if known is None:
+                known = (fetched, mono - max(0.0, wall - fetched))
+            elif known[0] != fetched:
+                known = (fetched, mono)
+            seen[feed["id"]] = known
+        self._seen = seen
+        return [f for f in feeds if mono - seen[f["id"]][1] >= minutes * 60]
 
     def poll(self) -> None:
-        self._observe_clock()
         minutes = int(self.store.prefs().get("refresh_minutes", 30) or 0)
         if minutes <= 0 or self.manager.state["running"]:
             return
@@ -782,7 +848,7 @@ class AutoRefresher(threading.Thread):
 def build_server(store: Store, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
                  runtime: Runtime | None = None) -> ThreadingHTTPServer:
     runtime = runtime or Runtime()
-    api = Api(store)
+    api = runtime.api = runtime.api or Api(store)
     handler = type("BoundHandler", (Handler,), {"api": api, "runtime": runtime})
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
@@ -802,7 +868,7 @@ def build_unix_server(store: Store, path: str, runtime: Runtime) -> ThreadingHTT
             target.unlink()
         except OSError:
             pass
-    api = Api(store)
+    api = runtime.api = runtime.api or Api(store)
     handler = type("BoundHandler", (Handler,), {"api": api, "runtime": runtime})
     server = UnixHTTPServer(str(target), handler)
     server.daemon_threads = True
@@ -815,6 +881,7 @@ def build_unix_server(store: Store, path: str, runtime: Runtime) -> ThreadingHTT
     runtime.socket = str(target)
     runtime.servers.append(server)
     return server
+
 
 def serve(store: Store, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
           socket_path: str | None = None, idle_exit: int = DEFAULT_IDLE_EXIT) -> Runtime:
@@ -831,6 +898,10 @@ def serve(store: Store, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
         build_unix_server(store, socket_path, runtime)
     runtime.publish()
     AutoRefresher(store, primary.api.refresh, stop=runtime.stopped).start()  # type: ignore[attr-defined]
+    if store.path == str(config.data_dir() / "curator.db"):
+        # Only the user's own database knows which cached images are still in use.
+        threading.Thread(target=fetchmod.sweep_images, args=(store,), daemon=True,
+                         name="knewsd-sweep").start()
     if runtime.idle_exit:
         IdleWatchdog(runtime).start()
     for server in runtime.servers[1:]:

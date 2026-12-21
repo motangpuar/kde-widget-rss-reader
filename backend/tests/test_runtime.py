@@ -1,6 +1,8 @@
 """Tests for the daemon's lifetime and transport layer: unix socket, endpoint file,
 clean shutdown, idle reaper and the single-instance lock."""
 
+import gzip
+import http.client
 import io
 import json
 import os
@@ -12,11 +14,13 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 from unittest import mock
 
 from knewsd import api as api_mod
 from knewsd import config
+from knewsd import fetch as fetchmod
 from knewsd.db import Store
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -293,6 +297,116 @@ class ClockTests(unittest.TestCase):
         now["mono"] += 1800
         refresher.poll()
         self.assertEqual(len(manager.started), 1, "elapsed running time still refreshes")
+
+        # The refresh stamps the new wall clock. The earlier suspend must not age or delay it.
+        self.store.db.execute("update feeds set last_fetch = ?", (now["wall"],))
+        self.store.db.commit()
+        refresher.poll()
+        now["wall"] += 1740
+        now["mono"] += 1740
+        refresher.poll()
+        self.assertEqual(len(manager.started), 1, "29 minutes is not due")
+        now["wall"] += 60
+        now["mono"] += 60
+        refresher.poll()
+        self.assertEqual(len(manager.started), 2, "due again after one interval, not after 3.5 h")
+
+
+class RefreshFailureTests(unittest.TestCase):
+    """One bad feed must neither stop the run nor leave the running flag set."""
+
+    RSS = (b"<rss><channel><title>t</title><item><guid>1</guid><title>e</title></item>"
+           b"</channel></rss>")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "refresh.db")
+        self.first = self.store.add_feed("http://a.example/feed", "A", "")
+        self.second = self.store.add_feed("http://b.example/feed", "B", "")
+        icon = mock.patch("knewsd.fetch.store_feed_icon", return_value="")
+        icon.start()
+        self.addCleanup(icon.stop)
+
+    def tearDown(self):
+        self.store.db.close()
+        self.tmp.cleanup()
+
+    def refresh(self, fake_get):
+        manager = api_mod.RefreshManager(self.store)
+        with mock.patch("knewsd.fetch.http_get", side_effect=fake_get):
+            self.assertTrue(manager.start())
+            manager._thread.join(10)
+        self.assertFalse(manager.state["running"])
+        self.assertEqual(manager.state["done"], 2)
+        return manager.state
+
+    def reply(self, url):
+        return {"status": 200, "url": url, "headers": {}, "body": self.RSS}
+
+    def test_unexpected_error_is_recorded_and_the_run_continues(self):
+        def fake_get(url, *args, **kwargs):
+            if "a.example" in url:
+                raise RuntimeError("boom")
+            return self.reply(url)
+
+        state = self.refresh(fake_get)
+        self.assertEqual(state["new"], 1)
+        self.assertEqual(len(state["errors"]), 1)
+        failed = self.store.feed(self.first)
+        self.assertIn("boom", failed["last_error"])
+        self.assertGreater(failed["last_fetch"], 0, "a failed feed must wait for its next turn")
+
+    def test_feed_deleted_during_its_refresh(self):
+        def fake_get(url, *args, **kwargs):
+            if "a.example" in url:
+                self.store.delete_feed(self.first)
+            return self.reply(url)
+
+        state = self.refresh(fake_get)
+        self.assertEqual(state["errors"], [])
+        self.assertEqual(state["new"], 1)
+
+    def test_feeds_refresh_in_parallel(self):
+        together = threading.Barrier(2, timeout=5)
+
+        def fake_get(url, *args, **kwargs):
+            together.wait()  # passes only when both downloads run at the same time
+            return self.reply(url)
+
+        state = self.refresh(fake_get)
+        self.assertEqual((state["errors"], state["new"]), ([], 2))
+
+    def test_sweep_deletes_only_old_unreferenced_images(self):
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name}):
+            images = config.cache_dir() / "images"
+            remote = "https://a.example/pic.png"
+            names = {"icon": "a" * 20 + ".png", "block": "b" * 20 + ".jpg",
+                     "thumb": fetchmod._image_key(remote) + ".png",
+                     "orphan": "c" * 20 + ".png", "fresh": "d" * 20 + ".png"}
+            for key, name in names.items():
+                (images / name).write_bytes(b"x")
+                if key != "fresh":
+                    os.utime(images / name, (1, 1))
+            self.store.update_feed(self.first, icon=(images / names["icon"]).as_uri())
+            self.store.upsert_items(self.first, [{"guid": "1", "image": remote},
+                                                 {"guid": "2"}], 0)
+            self.store.set_blocks(2, [{"type": "image", "src": (images / names["block"]).as_uri()}],
+                                  0, "", "ok")
+            self.assertEqual(fetchmod.sweep_images(self.store), 1)
+            self.assertEqual({p.name for p in images.iterdir()},
+                             set(names.values()) - {names["orphan"]})
+
+    def test_truncated_body_does_not_raise(self):
+        for encoding, blob in (("gzip", gzip.compress(b"x" * 5000)[:20]),
+                               ("deflate", zlib.compress(b"x" * 5000)[:8])):
+            self.assertEqual(fetchmod._decode_body(blob, encoding), blob)
+
+    def test_protocol_and_url_errors_become_fetch_errors(self):
+        with mock.patch("urllib.request.urlopen", side_effect=http.client.IncompleteRead(b"")):
+            with self.assertRaises(fetchmod.FetchError):
+                fetchmod.http_get("http://a.example/feed")
+        with self.assertRaises(fetchmod.FetchError):
+            fetchmod.http_get("not a url")
 
 
 class AccessLogTests(unittest.TestCase):

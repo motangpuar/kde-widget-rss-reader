@@ -93,10 +93,27 @@ endpoint is not ours (systemd unit, foreign listener) the bootstrap adopts it
 One SQLite connection with an `RLock` guards the store today. Moving to a connection per thread is
 the open data-plane item in issue #5.
 
-`AutoRefresher` compares wall clock with monotonic clock and folds the difference into a skew, so
-a suspend or a clock step cannot make every feed look overdue and fire a refresh burst.
+`AutoRefresher` reads the wall clock once per feed, to age a feed it has not seen before. After that
+it ages the feed on the monotonic clock and restarts at zero when `last_fetch` changes, so a suspend
+or a clock step neither fires a refresh burst nor delays the next refresh.
+
+A refresh runs up to six feeds in parallel. `refresh_feed` writes each feed in one transaction.
+
+QML's `XMLHttpRequest` has no timeout, so `Api.js` keeps a deadline per request and the timers in
+`main.qml` call `Api.expire()`. A request that passes its deadline reports status 0, like a dead
+backend.
+
+## Window mode
+
+`MainView.qml` holds the whole interface and `main.qml` holds all state. The popup or
+`NewsWindow.qml` hosts the view, one at a time, inside the same applet instance. There is no second
+process, so nothing is probed or handed over, and `plasmawindowed` is not used. The window closes
+when plasmashell restarts. The widget's keyboard shortcut emits `Plasmoid.activated`, which opens
+the window (`activationTogglesExpanded: false`), so there is no application menu entry.
 
 ## Storage
+
+At start the daemon deletes cached images older than seven days that no feed, item or article uses.
 
 SQLite in WAL mode at `~/.local/share/knews-curator/curator.db`. Tables: `feeds`, `items`,
 `prefs`. Schema additions run through `Store._migrate()`.

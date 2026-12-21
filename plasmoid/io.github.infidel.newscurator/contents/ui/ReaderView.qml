@@ -11,15 +11,9 @@ Item {
 
     property var article: null
     // The window instance is already the window: no second one from here.
-    property bool windowedHost: false
+    property bool windowed: false
 
-    // Same derivation as the list, so the two toggles look identical.
-    readonly property color starAccent: {
-        var c = Kirigami.Theme.highlightColor
-        var t = Kirigami.Theme.textColor
-        var lightTheme = (0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b) < 0.5
-        return lightTheme ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
-    }
+    readonly property color starAccent: Kirigami.Theme.highlightColor
     // The article id currently laid out, and the scroll offset that belongs to it. Replacing the
     // article object with a copy (star toggle, mark read) rebuilds the block column, so the offset
     // is restored instead of snapping to the top.
@@ -28,6 +22,7 @@ Item {
 
     onArticleChanged: {
         if (!article) {
+            reportProgress()
             shownArticleId = 0
             savedScrollY = 0
             return
@@ -40,10 +35,64 @@ Item {
             })
             return
         }
+        reportProgress()
         shownArticleId = article.id
         savedScrollY = 0
-        Qt.callLater(function () { flick.contentY = 0 })
+        reportedProgress = article.progress | 0
+        // Cover the article until its height stops changing, then jump to where the reader
+        // stopped last time.
+        rendering = true
+        readingDown = false
+        flick.contentY = 0
+        settleTimer.restart()
+        settleCap.restart()
     }
+
+    // True while a newly opened article is still laying out; the view shows a spinner and takes
+    // no scrolling, so the page cannot move under the reader.
+    property bool rendering: false
+    // Last scroll direction; a new article starts with the toolbar in view.
+    property bool readingDown: false
+    readonly property bool pointerAtTop: topHover.hovered
+                                         && topHover.point.position.y < Kirigami.Units.gridUnit * 3
+    HoverHandler { id: topHover; enabled: reader.windowed }
+    // Highest percentage sent to the backend for the shown article.
+    property int reportedProgress: 0
+    signal progressReported(int id, int percent)
+
+    function reportProgress() {
+        if (!shownArticleId || rendering)
+            return
+        var pct = Math.round(progress * 100)
+        if (pct > reportedProgress) {
+            reportedProgress = pct
+            progressReported(shownArticleId, pct)
+        }
+    }
+
+    function finishRendering() {
+        if (!rendering)
+            return
+        settleTimer.stop()
+        settleCap.stop()
+        var saved = article ? (article.progress | 0) : 0
+        if (saved > 0 && saved < 100) {
+            var room = flick.contentHeight - flick.height
+            flick.contentY = Math.max(0, Math.round(room * saved / 100))
+        }
+        rendering = false
+        // A page that fits counts as read to the end.
+        Qt.callLater(reportProgress)
+    }
+    onVisibleChanged: if (!visible) reportProgress()
+
+    // Restarted on every height change: the layout counts as done after 300 ms of quiet.
+    Timer { id: settleTimer; interval: 300; onTriggered: reader.finishRendering() }
+    // Slow images must not hold the article hostage.
+    Timer { id: settleCap; interval: 2500; onTriggered: reader.finishRendering() }
+    // Save the position once scrolling pauses, not on every pixel.
+    Timer { id: progressTimer; interval: 1200; onTriggered: reader.reportProgress() }
+    Component.onDestruction: reportProgress()
     property int lastItemId: 0
     property color readBg: Kirigami.Theme.backgroundColor
     property color readFg: Kirigami.Theme.textColor
@@ -60,6 +109,61 @@ Item {
     // settings sheet, so neither surface can drift.
     property var prefs: ({})
     readonly property var fonts: Typography.fontChoices(Qt.fontFamilies())
+
+    signal adjacentRequested(int step)
+
+    function takeFocus() {
+        flick.forceActiveFocus()
+    }
+
+    function scrollBy(distance) {
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height,
+                                              flick.contentY + distance))
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier))
+            return
+        var zoom = event.key === Qt.Key_Plus || event.key === Qt.Key_Equal ? 10
+                 : event.key === Qt.Key_Minus ? -10 : 0
+        if (zoom !== 0) {
+            reader.fontScaleChanged(zoom)
+            event.accepted = true
+            return
+        }
+        if (event.modifiers & Qt.ControlModifier)
+            return
+        var line = reader.bodyFontSize * 4
+        var page = flick.height * 0.9
+        switch (event.key) {
+        case Qt.Key_Down: scrollBy(line); break
+        case Qt.Key_Up: scrollBy(-line); break
+        case Qt.Key_Space: scrollBy(event.modifiers & Qt.ShiftModifier ? -page : page); break
+        case Qt.Key_PageDown: scrollBy(page); break
+        case Qt.Key_PageUp: scrollBy(-page); break
+        case Qt.Key_Home: flick.contentY = 0; break
+        case Qt.Key_End: scrollBy(flick.contentHeight); break
+        case Qt.Key_J:
+        case Qt.Key_Right: reader.adjacentRequested(1); break
+        case Qt.Key_K:
+        case Qt.Key_Left: reader.adjacentRequested(-1); break
+        case Qt.Key_Backspace: reader.closed(); break
+        case Qt.Key_S:
+            if (reader.article)
+                reader.starToggled(reader.article.id, reader.article.starred === 1)
+            break
+        case Qt.Key_B:
+            if (reader.article && reader.article.url)
+                reader.openExternal(reader.article.url)
+            break
+        default: return
+        }
+        event.accepted = true
+    }
+
+    // The reader replaces the list in one pane and offers a way back; beside the list it does not.
+    property bool showBack: true
+    property string backLabel: i18n("Back")
 
     signal closed()
     signal starToggled(int id, bool starred)
@@ -112,238 +216,350 @@ Item {
         spacing: 0
 
         // ------------------------------------------------------------ toolbar
-        RowLayout {
+        // In a window it lies over the page and slides away while reading down, as in Instapaper.
+        // Scrolling up, the pointer at the top edge or the keyboard focus brings it back.
+        Item {
+            id: toolbarBlock
             Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.smallSpacing
-            spacing: Kirigami.Units.smallSpacing / 2
-
-            PlasmaComponents3.ToolButton {
-                icon.name: "go-previous"
-                display: AbstractButton.IconOnly
-                onClicked: reader.closed()
-                PlasmaComponents3.ToolTip { text: i18n("Back to list") }
+            implicitHeight: toolbarColumn.implicitHeight
+            z: 1
+            readonly property bool away: reader.windowed && reader.readingDown && !lookPanel.visible
+                                         && !toolbarFocus.activeFocus && !reader.pointerAtTop
+            enabled: !away
+            transform: Translate {
+                y: toolbarBlock.away ? -toolbarBlock.height : 0
+                Behavior on y { NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
             }
+            Rectangle { anchors.fill: parent; color: reader.readBg }
+            FocusScope {
+                id: toolbarFocus
+                anchors.fill: parent
+                ColumnLayout {
+                    id: toolbarColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: Kirigami.Units.smallSpacing
+                        spacing: Kirigami.Units.smallSpacing / 2
 
-            // The header names the source and shows its favicon, so the reader says where the
-            // article came from without a trip back to the list.
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Math.round(Kirigami.Units.smallSpacing * 0.6)
+                        PlasmaComponents3.ToolButton {
+                            visible: reader.showBack
+                            icon.name: "go-previous"
+                            text: reader.backLabel
+                            display: AbstractButton.TextBesideIcon
+                            Accessible.name: i18n("Back to %1", reader.backLabel)
+                            onClicked: reader.closed()
+                            PlasmaComponents3.ToolTip { text: i18n("Back to the list (Esc)") }
+                        }
 
-                Kirigami.Icon {
-                    source: reader.feedIcon.length > 0 ? reader.feedIcon : "application-rss+xml"
-                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
-                    implicitHeight: implicitWidth
-                    Layout.alignment: Qt.AlignVCenter
+                        Item { Layout.fillWidth: true }
+
+                        PlasmaComponents3.ToolButton {
+                            text: reader.article && reader.article.starred === 1 ? i18n("Remove star")
+                                                                                 : i18n("Add star")
+                            icon.name: reader.article && reader.article.starred === 1 ? "rating" : "rating-unrated"
+                            display: AbstractButton.IconOnly
+                            enabled: !!reader.article
+                            onClicked: reader.starToggled(reader.article.id, reader.article.starred === 1)
+                            PlasmaComponents3.ToolTip { text: parent.text + " (S)" }
+                        }
+
+                        // Apple's reader toolbar: one Aa button for everything about the text, then the window
+                        // and the browser. The panel opens under Aa, as Safari's does.
+                        PlasmaComponents3.ToolButton {
+                            id: lookButton
+                            objectName: "look-button"
+                            text: i18n("Text appearance")
+                            display: AbstractButton.IconOnly
+                            checkable: true
+                            checked: lookPanel.opened
+                            onClicked: lookPanel.opened ? lookPanel.close() : lookPanel.open()
+                            PlasmaComponents3.ToolTip { text: parent.text }
+                            contentItem: PlasmaComponents3.Label {
+                                text: "Aa"
+                                font.weight: Font.DemiBold
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.85)
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Popup {
+                                id: lookPanel
+                                y: lookButton.height + Kirigami.Units.smallSpacing
+                                width: Math.min(reader.width - Kirigami.Units.smallSpacing * 2,
+                                                Kirigami.Units.gridUnit * 15)
+                                // Right edge under the button's right edge where it fits, never past either
+                                // edge of the reader. Measured on open: a binding on mapToItem never updates.
+                                onAboutToShow: {
+                                    var buttonX = lookButton.mapToItem(reader, 0, 0).x
+                                    x = Math.max(Kirigami.Units.smallSpacing - buttonX,
+                                                 Math.min(lookButton.width - width,
+                                                          reader.width - Kirigami.Units.smallSpacing - buttonX - width))
+                                }
+                                padding: Kirigami.Units.largeSpacing
+                                focus: true
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                onClosed: reader.takeFocus()
+
+                                background: Kirigami.ShadowedRectangle {
+                                    radius: Kirigami.Units.cornerRadius * 3
+                                    color: Kirigami.Theme.backgroundColor
+                                    shadow.size: Kirigami.Units.gridUnit
+                                    shadow.yOffset: 3
+                                    shadow.color: Qt.rgba(0, 0, 0, 0.3)
+                                }
+
+                                contentItem: ColumnLayout {
+                                    Accessible.role: Accessible.Dialog
+                                    Accessible.name: i18n("Text appearance")
+                                    spacing: Kirigami.Units.largeSpacing
+
+                                    // Smaller | size | Larger, as one rounded control.
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: Kirigami.Units.gridUnit * 2.2
+                                        radius: Kirigami.Units.cornerRadius * 2
+                                        color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                       Kirigami.Theme.textColor.b, 0.07)
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            spacing: 0
+                                            PlasmaComponents3.ToolButton {
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+                                                text: i18n("Smaller text")
+                                                enabled: (reader.prefs.font_scale || 100) > 80
+                                                onClicked: reader.fontScaleChanged(-10)
+                                                contentItem: PlasmaComponents3.Label {
+                                                    text: "A"
+                                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
+                                            }
+                                            PlasmaComponents3.Label {
+                                                text: i18n("%1%", reader.prefs.font_scale || 100)
+                                                opacity: 0.7
+                                                font.features: { "tnum": 1 }
+                                            }
+                                            PlasmaComponents3.ToolButton {
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+                                                text: i18n("Larger text")
+                                                enabled: (reader.prefs.font_scale || 100) < 170
+                                                onClicked: reader.fontScaleChanged(10)
+                                                contentItem: PlasmaComponents3.Label {
+                                                    text: "A"
+                                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.15)
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // One circle per theme; the current one has a ring.
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        spacing: Kirigami.Units.largeSpacing
+                                        Repeater {
+                                            model: Typography.THEMES
+                                            delegate: AbstractButton {
+                                                id: swatch
+                                                required property var modelData
+                                                readonly property bool current: (reader.prefs.reader_theme || "auto")
+                                                                                === modelData.value
+                                                text: i18n("%1 theme", i18n(modelData.label))
+                                                checkable: true
+                                                checked: current
+                                                implicitWidth: Kirigami.Units.gridUnit * 2
+                                                implicitHeight: implicitWidth
+                                                onClicked: reader.prefsEdited({ "reader_theme": modelData.value })
+                                                PlasmaComponents3.ToolTip { text: i18n(swatch.modelData.label) }
+                                                background: Rectangle {
+                                                    radius: width / 2
+                                                    color: swatch.modelData.bg || Kirigami.Theme.backgroundColor
+                                                    border.width: swatch.current || swatch.visualFocus ? 2 : 1
+                                                    border.color: swatch.current || swatch.visualFocus
+                                                                  ? Kirigami.Theme.highlightColor
+                                                                  : Qt.rgba(Kirigami.Theme.textColor.r,
+                                                                            Kirigami.Theme.textColor.g,
+                                                                            Kirigami.Theme.textColor.b, 0.3)
+                                                }
+                                                contentItem: Text {
+                                                    text: "Aa"
+                                                    color: swatch.modelData.fg || Kirigami.Theme.textColor
+                                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.6)
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Kirigami.Separator { Layout.fillWidth: true }
+
+                                    // Fonts in their own face, with a check on the current one.
+                                    Repeater {
+                                        model: reader.fonts
+                                        delegate: PlasmaComponents3.ItemDelegate {
+                                            id: fontRow
+                                            required property var modelData
+                                            readonly property bool current: Typography.isFontSelected(
+                                                modelData, reader.prefs.font_family || "", reader.prefs.serif || 0)
+                                            Layout.fillWidth: true
+                                            text: modelData.family.length > 0 ? modelData.family : i18n(modelData.label)
+                                            onClicked: reader.prefsEdited(Typography.patchForFont(modelData))
+                                            contentItem: RowLayout {
+                                                PlasmaComponents3.Label {
+                                                    Layout.fillWidth: true
+                                                    text: fontRow.text
+                                                    font.family: fontRow.modelData.family.length > 0
+                                                                 ? fontRow.modelData.family : Kirigami.Theme.defaultFont.family
+                                                    elide: Text.ElideRight
+                                                }
+                                                Kirigami.Icon {
+                                                    visible: fontRow.current
+                                                    source: "checkmark"
+                                                    implicitWidth: Kirigami.Units.iconSizes.small
+                                                    implicitHeight: implicitWidth
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Kirigami.Separator { Layout.fillWidth: true }
+
+                                    Choice {
+                                        label: i18n("Spacing")
+                                        options: Typography.SPACING
+                                        value: reader.prefs.line_height || 160
+                                        prefKey: "line_height"
+                                    }
+                                    Choice {
+                                        label: i18n("Margins")
+                                        options: Typography.MARGINS
+                                        value: reader.prefs.reader_padding || 100
+                                        prefKey: "reader_padding"
+                                    }
+
+                                    Kirigami.Separator { Layout.fillWidth: true }
+
+                                    PlasmaComponents3.ItemDelegate {
+                                        Layout.fillWidth: true
+                                        text: i18n("Reload Full Article")
+                                        icon.name: "view-refresh"
+                                        enabled: !!reader.article
+                                        onClicked: {
+                                            lookPanel.close()
+                                            reader.reextractRequested()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        PlasmaComponents3.ToolButton {
+                            visible: !reader.windowed
+                            text: i18n("Open in window")
+                            icon.name: "window-new"
+                            display: AbstractButton.IconOnly
+                            onClicked: reader.openWindowRequested()
+                            PlasmaComponents3.ToolTip { text: parent.text }
+                        }
+
+                        PlasmaComponents3.ToolButton {
+                            text: i18n("Open in browser")
+                            icon.name: "internet-services"
+                            display: AbstractButton.IconOnly
+                            enabled: !!reader.article && !!reader.article.url
+                            onClicked: reader.openExternal(reader.article.url)
+                            PlasmaComponents3.ToolTip { text: parent.text + " (B)" }
+                        }
+                    }
+
+                    // Reading progress doubles as the toolbar's lower edge.
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 2
+                        color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.12)
+                        Rectangle {
+                            height: parent.height
+                            width: parent.width * reader.progress
+                            color: Kirigami.Theme.highlightColor
+                        }
+                    }
                 }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: reader.feedTitle
-                    color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.75)
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                    elide: Text.ElideRight
-                }
-            }
-
-            PlasmaComponents3.ToolButton {
-                display: AbstractButton.IconOnly
-                contentItem: Text {
-                    readonly property bool on: !!reader.article && reader.article.starred === 1
-                    text: on ? "\u2605" : "\u2606"
-                    color: on ? reader.starAccent : reader.readFg
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.05)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                enabled: !!reader.article
-                onClicked: reader.starToggled(reader.article.id, reader.article.starred === 1)
-                PlasmaComponents3.ToolTip { text: i18n("Toggle star") }
-            }
-            PlasmaComponents3.ToolButton {
-                icon.name: "view-refresh"
-                display: AbstractButton.IconOnly
-                enabled: !!reader.article
-                onClicked: reader.reextractRequested()
-                PlasmaComponents3.ToolTip { text: i18n("Re-extract full article") }
-            }
-            PlasmaComponents3.ToolButton {
-                visible: !reader.compactMode
-                icon.name: "format-font-size-less"
-                display: AbstractButton.IconOnly
-                onClicked: reader.fontScaleChanged(-10)
-                PlasmaComponents3.ToolTip { text: i18n("Smaller text") }
-            }
-            PlasmaComponents3.ToolButton {
-                visible: !reader.compactMode
-                icon.name: "format-font-size-more"
-                display: AbstractButton.IconOnly
-                onClicked: reader.fontScaleChanged(10)
-                PlasmaComponents3.ToolTip { text: i18n("Larger text") }
-            }
-            // Kept last: it is the least used control but the only way to reach the other four.
-            PlasmaComponents3.ToolButton {
-                id: lookButton
-                objectName: "look-button"
-                icon.name: "preferences-desktop-font"
-                text: i18n("Text")
-                display: reader.compactMode ? AbstractButton.IconOnly
-                                            : AbstractButton.TextBesideIcon
-                onClicked: lookMenu.popup(lookButton, 0, lookButton.height)
-                PlasmaComponents3.ToolTip { text: i18n("Text appearance") }
-
-                PlasmaComponents3.Menu {
-                    id: lookMenu
-
-                    // Each group is a submenu: a Menu nested in a Menu shows its title and icon
-                    // on the parent row, so the group labels carry icons too.
-                    PlasmaComponents3.Menu {
-                        title: i18n("Reading theme (%1)", reader.themeName)
-                        icon.name: "color-management"
-                        Repeater {
-                            model: Typography.THEMES
-                            delegate: PlasmaComponents3.MenuItem {
-                                required property var modelData
-
-                                text: i18n(modelData.label)
-                                icon.name: (reader.prefs.reader_theme || "auto")
-                                           === modelData.value
-                                           ? "checkmark" : modelData.icon
-                                onTriggered: reader.prefsEdited(
-                                                 { "reader_theme": modelData.value })
-                            }
-                        }
-                    }
-
-                    PlasmaComponents3.Menu {
-                        title: i18n("Font")
-                        icon.name: "preferences-desktop-font"
-                        Repeater {
-                            model: reader.fonts
-                            delegate: PlasmaComponents3.MenuItem {
-                                required property var modelData
-
-                                text: modelData.family.length > 0
-                                      ? modelData.family : i18n(modelData.label)
-                                icon.name: Typography.isFontSelected(
-                                                   modelData,
-                                                   reader.prefs.font_family || "",
-                                                   reader.prefs.serif || 0)
-                                           ? "checkmark"
-                                           : (modelData.family.length > 0 ? "font"
-                                                                          : "preferences-desktop-font")
-                                onTriggered: reader.prefsEdited(
-                                                 Typography.patchForFont(modelData))
-                            }
-                        }
-                    }
-
-                    PlasmaComponents3.Menu {
-                        title: i18n("Size (%1%)", reader.prefs.font_scale || 100)
-                        icon.name: "format-font-size-more"
-                        Repeater {
-                            model: Typography.SIZES
-                            delegate: PlasmaComponents3.MenuItem {
-                                required property var modelData
-
-                                text: modelData + "%"
-                                icon.name: (reader.prefs.font_scale || 100) === modelData
-                                           ? "checkmark"
-                                           : Typography.sizeIcon(
-                                                 modelData, reader.prefs.font_scale || 100)
-                                onTriggered: reader.prefsEdited({ "font_scale": modelData })
-                            }
-                        }
-                    }
-
-                    PlasmaComponents3.Menu {
-                        title: i18n("Line spacing")
-                        icon.name: "distribute-vertical-equal"
-                        Repeater {
-                            model: Typography.SPACING
-                            delegate: PlasmaComponents3.MenuItem {
-                                required property var modelData
-
-                                text: i18n(modelData.label)
-                                icon.name: (reader.prefs.line_height || 160)
-                                           === modelData.value
-                                           ? "checkmark" : modelData.icon
-                                onTriggered: reader.prefsEdited(
-                                                 { "line_height": modelData.value })
-                            }
-                        }
-                    }
-
-                    PlasmaComponents3.Menu {
-                        title: i18n("Margins")
-                        icon.name: "distribute-horizontal-margin"
-                        Repeater {
-                            model: Typography.MARGINS
-                            delegate: PlasmaComponents3.MenuItem {
-                                required property var modelData
-
-                                text: i18n(modelData.label)
-                                icon.name: (reader.prefs.reader_padding || 100)
-                                           === modelData.value
-                                           ? "checkmark" : modelData.icon
-                                onTriggered: reader.prefsEdited(
-                                                 { "reader_padding": modelData.value })
-                            }
-                        }
-                    }
-                }
-            }
-
-            PlasmaComponents3.ToolButton {
-                visible: !reader.windowedHost
-                icon.name: "window-new"
-                display: AbstractButton.IconOnly
-                onClicked: reader.openWindowRequested()
-                PlasmaComponents3.ToolTip { text: i18n("Open in a window") }
-            }
-
-            PlasmaComponents3.ToolButton {
-                icon.name: "internet-services"
-                display: AbstractButton.IconOnly
-                enabled: !!reader.article && !!reader.article.url
-                onClicked: reader.openExternal(reader.article.url)
-                PlasmaComponents3.ToolTip { text: i18n("Open in browser") }
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 2
-            color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.12)
-            Rectangle {
-                height: parent.height
-                width: parent.width * reader.progress
-                color: Kirigami.Theme.highlightColor
             }
         }
 
         Flickable {
             id: flick
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Document
+            Accessible.name: reader.article ? reader.article.title : i18n("Loading article…")
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // The page runs under the sliding toolbar, so hiding it does not move the text.
+            Layout.topMargin: reader.windowed ? -toolbarBlock.height : 0
             clip: true
             contentWidth: width
             contentHeight: contentColumn.implicitHeight + Kirigami.Units.gridUnit * 4
+                           + (reader.windowed ? toolbarBlock.height : 0)
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            onContentYChanged: reader.savedScrollY = contentY
+            interactive: !reader.rendering
+            onContentYChanged: {
+                if (!reader.rendering) {
+                    if (contentY < Kirigami.Units.gridUnit * 2 || contentY < reader.savedScrollY)
+                        reader.readingDown = false
+                    else if (contentY > reader.savedScrollY)
+                        reader.readingDown = true
+                    progressTimer.restart()
+                }
+                reader.savedScrollY = contentY
+            }
+            onContentHeightChanged: if (reader.rendering) settleTimer.restart()
 
             ColumnLayout {
                 id: contentColumn
                 x: reader.sidePadding
-                y: Kirigami.Units.gridUnit * 1.5
+                y: Kirigami.Units.gridUnit * 1.5 + (reader.windowed ? toolbarBlock.height : 0)
                 width: reader.columnWidth
                 spacing: Math.round(reader.bodyFontSize * 0.95 * reader.lineHeightPercent / 160)
+
+                // Where the article comes from, above the title.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: reader.feedTitle.length > 0
+                    spacing: Kirigami.Units.smallSpacing
+                    Image {
+                        id: sourceIcon
+                        visible: status === Image.Ready
+                        source: reader.feedIcon
+                        sourceSize.width: Math.round(reader.bodyFontSize * 1.05)
+                        sourceSize.height: Math.round(reader.bodyFontSize * 1.05)
+                        Layout.preferredWidth: Math.round(reader.bodyFontSize * 1.05)
+                        Layout.preferredHeight: Math.round(reader.bodyFontSize * 1.05)
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: reader.feedTitle
+                        color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.7)
+                        font.family: Kirigami.Theme.defaultFont.family
+                        font.pixelSize: Math.round(reader.bodyFontSize * 0.8)
+                        elide: Text.ElideRight
+                    }
+                }
 
                 Text {
                     Layout.fillWidth: true
                     text: reader.article ? reader.article.title : ""
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
                     color: reader.readFg
                     font.family: reader.bodyFamily
                     font.pixelSize: Math.round(reader.bodyFontSize * 1.85)
@@ -372,13 +588,7 @@ Item {
                     wrapMode: Text.WordWrap
                 }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Kirigami.Units.smallSpacing
-                    Layout.bottomMargin: Kirigami.Units.smallSpacing
-                    implicitHeight: 1
-                    color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.15)
-                }
+                Item { implicitHeight: Kirigami.Units.smallSpacing }
 
                 Repeater {
                     model: reader.article && reader.article.blocks ? reader.article.blocks : []
@@ -409,11 +619,26 @@ Item {
         }
     }
 
+    // Covers the page while it loads or lays out, and swallows wheel and clicks meanwhile.
+    Rectangle {
+        anchors.fill: parent
+        anchors.topMargin: toolbarBlock.height
+        visible: reader.rendering
+        color: reader.readBg
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            onWheel: (wheel) => wheel.accepted = true
+        }
+    }
+
     PlasmaComponents3.BusyIndicator {
         anchors.centerIn: parent
         anchors.verticalCenterOffset: -Kirigami.Units.gridUnit
-        visible: reader.lastItemId > 0 && !reader.article
+        visible: (reader.lastItemId > 0 && !reader.article) || reader.rendering
         running: visible
+        Accessible.name: i18n("Loading article")
     }
 
     Text {
@@ -427,12 +652,46 @@ Item {
         font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
     }
 
+    // A row of icon toggles for one reader preference, used by the Aa panel.
+    component Choice: RowLayout {
+        id: choice
+        property string label
+        property var options: []
+        property int value
+        property string prefKey
+        Layout.fillWidth: true
+        PlasmaComponents3.Label {
+            Layout.fillWidth: true
+            text: choice.label
+        }
+        Repeater {
+            model: choice.options
+            delegate: PlasmaComponents3.ToolButton {
+                required property var modelData
+                text: i18n("%1: %2", choice.label, i18n(modelData.label))
+                icon.name: modelData.icon
+                display: AbstractButton.IconOnly
+                checkable: true
+                checked: choice.value === modelData.value
+                onClicked: {
+                    var patch = {}
+                    patch[choice.prefKey] = modelData.value
+                    reader.prefsEdited(patch)
+                }
+                PlasmaComponents3.ToolTip { text: i18n(modelData.label) }
+            }
+        }
+    }
+
     // ------------------------------------------------------------- block types
     component BlockParagraph: Text {
         readonly property var block: reader.blockFor(parent)
         width: parent ? parent.width : 0
         textFormat: Text.StyledText
         text: Api.runsToStyledText(block.runs, reader.readLink)
+        // Without these a screen reader would read the markup.
+        Accessible.role: Accessible.Paragraph
+        Accessible.name: Api.plainText(block.runs)
         color: reader.readFg
         font.family: reader.bodyFamily
         font.pixelSize: reader.bodyFontSize
@@ -447,10 +706,12 @@ Item {
         width: parent ? parent.width : 0
         text: block.text || ""
         textFormat: Text.PlainText
+        Accessible.role: Accessible.Heading
+        Accessible.name: text
         color: reader.readFg
         font.family: reader.bodyFamily
         font.bold: true
-        font.pixelSize: Math.round(reader.bodyFontSize * (block.level <= 2 ? 1.45 : 1.2))
+        font.pixelSize: Math.round(reader.bodyFontSize * (block.level <= 2 ? 1.3 : 1.12))
         wrapMode: Text.Wrap
         topPadding: reader.bodyFontSize * 0.4
     }
@@ -473,6 +734,8 @@ Item {
 
             Image {
                 id: imageItem
+                Accessible.role: Accessible.Graphic
+                Accessible.name: block.alt || block.caption || i18n("Image without a description")
                 anchors.fill: parent
                 anchors.margins: 1
                 source: block.src || ""
@@ -518,6 +781,8 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.StyledText
                     text: Api.runsToStyledText(modelData, reader.readLink)
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: Api.plainText(modelData)
                     color: reader.readFg
                     font.family: reader.bodyFamily
                     font.pixelSize: reader.bodyFontSize
@@ -545,6 +810,8 @@ Item {
             Layout.fillWidth: true
             textFormat: Text.StyledText
             text: Api.runsToStyledText(block.runs, reader.readLink)
+            Accessible.role: Accessible.Paragraph
+            Accessible.name: Api.plainText(block.runs)
             color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.85)
             font.family: reader.bodyFamily
             font.italic: true

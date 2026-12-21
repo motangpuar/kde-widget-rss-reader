@@ -167,7 +167,39 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
    menu.
 
 ## Chronological History
+- 2026-12-21: on `feat/kde-design`: `Aa` panel, Sources page, busy dialog, Delete All Feeds, F1 key
+  window, single-page window with a spinner. An asynchronous Loader for the window took 8 s, a plain
+  one 0.75 s. Offscreen tests miss GPU, theme and timing faults: check with QT_QPA_PLATFORM=wayland.
+- 2026-12-21: on `feat/kde-design`: reading progress (DB column, API, list bar, resume), Storage
+  cleanup with `dropped` tombstones, Advanced fold in Settings, sources drawer, reader toolbar with
+  size, theme swatches and window, render spinner. Gate: 83 backend, 17 QML tests.
+- 2026-12-21: KDE HIG variant on `feat/kde-design` (from `feat/apple-design` b4db639) for side-by-side
+  comparison: ActionToolBar header, Breeze selection, InlineMessage notice, System Settings sections.
+- 2026-12-21: Apple-style redesign on `feat/apple-design`: header, rows, split panes and sidebar,
+  reader toolbar, grouped Settings, alert, capsule notice, empty states. Screenshots from a
+  qmltestrunner harness with a scratch DB copy; not yet seen on the live desktop.
+- 2026-12-21: dropped the browser window prototype (needs a browser, not native) and every use of
+  `plasmawindowed`: menu entries deleted, `standalone` removed, widget shortcut opens the window.
+  A Python-drawn Qt window would need PySide on the user's system, so a store install cannot ship it.
+- 2026-12-20: keyboard control and screen reader names, tests in `tests/qml` (part of
+  `ci-local.sh`). AT-SPI tree read from an isolated `plasmawindowed`. Untested: Orca speech, focus
+  when the real popup opens.
 
+- 2026-12-20 window mode rebuilt: `NewsWindow.qml` (a QtQuick `Window` owned by the applet root)
+  replaces the `plasmawindowed` process, the `pgrep` probe and `/api/window-state`. The view moved to
+  `MainView.qml` and takes the root as `applet`. `transientParent: null` is required, or Qt ties the
+  window to the panel. An id must not match a child property: `view` was shadowed by
+  `ArticleList.view`. Tested through `plasmawindowed` with isolated XDG dirs and an absolute
+  `WAYLAND_DISPLAY`; the task bar icon under plasmashell is not verified.
+- 2026-12-20 branch `fix/refresh-and-state-integrity`: starred items exempt from pruning, mark-all
+  returns `ids` and accepts `q`, refresh survives an unexpected error, `AutoRefresher` ages feeds on
+  the monotonic clock (the old skew delayed the next refresh by the length of every suspend), OPML
+  import in the follow sheet. Second pass: `before` keyset
+  paging, request deadlines in `Api.js` (QML `XMLHttpRequest` has no `timeout`), parallel refresh and
+  OPML import, one transaction per feed, unreferenced image sweep, window probe only while expanded.
+  Still open: `SettingsSheet` ComboBox binding loop, 577 qmllint `unqualified` warnings, no QML
+  tests, accessibility, translations. A same-version daemon is not replaced by bootstrap: restart the
+  backend after testing local changes.
 - 2026-11-17 systemd mode tested live for the first time: `./install.sh --systemd` failed first
   because the distrobox re-exec ran *after* the argument loop, so the host instance received an
   empty argv and `--systemd` was silently ignored (default branch printed "none installed"). Fixed

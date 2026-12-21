@@ -21,6 +21,7 @@ The backend has no third-party dependencies and must keep none: the host is an i
 plasmoid/io.github.infidel.newscurator/   KPackage root: metadata.json + contents/
 backend/knewsd/                           daemon source, standard library only
 backend/tests/                            unittest suite
+tests/qml/                                key, focus and accessible-name tests
 systemd/knewsd.service                    optional user unit
 icons/                                    theme icons, installed into hicolor
 docs/                                     architecture, API, this document
@@ -53,6 +54,7 @@ produce identical bytes.
 ```bash
 ./scripts/ci-local.sh                                        # the full gate, same as CI
 python3 -m unittest discover -s backend/tests -t backend -v  # backend only
+QT_QPA_PLATFORM=offscreen qmltestrunner -input tests/qml      # keys, focus, accessible names
 ./scripts/test-bootstrap.sh                                  # start, stop, adopt, wedge, wipe
 ./scripts/simulate-install.sh                                # release download and install, for real
 qmllint plasmoid/io.github.infidel.newscurator/contents/ui/*.qml
@@ -80,6 +82,7 @@ exit, foreign daemon adoption, stop.
 |---|---|
 | Metadata and version agreement | `scripts/check-metadata.py` |
 | Backend unit tests (60) | `python3 -m unittest` |
+| QML keyboard tests, skipped without the Plasma components | `qmltestrunner` |
 | Backend lifetime scenarios | `scripts/test-bootstrap.sh` |
 | Duplicate QML root handlers | inline scan in `ci-local.sh` (qmllint cannot see these) |
 | Default transport is the socket, empty `--socket` accepted | `ci-local.sh` |

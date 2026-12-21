@@ -14,24 +14,40 @@ Releases before 1.10.0 are described on the
 
 ### Added
 
-- Window mode. A header action opens the widget in its own window. The panel
-  shows the windowed state in the list strip with a close action, and keeps 
-  supervising the backend while the window is open.
+- OPML import from the follow sheet.
+- Window mode. A button in the list and in the reader moves the widget from the popup to its own
+  window, with the same feed and article. Closing the window, or *Move back here* in the popup,
+  returns it. The window remembers its size.
+- Keyboard control of the list, the reader and the sheets. The README and *Settings → Keyboard* list the keys.
+- Names and roles for screen readers on rows, buttons, sheets and notices.
+- Reading progress: the reader remembers how far you read each article, reopens it there, and the
+  list shows a bar and the percentage for started articles (`progress` in the API).
+- *Settings → Storage* shows the database and image cache sizes and removes old read articles and
+  unused images (`POST /api/clean`, `GET /api/storage`). Removed articles do not return on refresh.
+- A *Sources* page after Mail's Mailboxes replaces the nested source menu in the narrow layout:
+  grouped rounded lists with counts, a check on the current source and a filter field.
+- The reader toolbar is Back, Star, **Aa**, window and browser. **Aa** opens one panel with text
+  size, theme circles, fonts, spacing, margins and Reload Full Article.
+- *Delete All Feeds…* in *Settings → Storage* (`POST /api/feeds/delete-all`).
+- A busy dialog over the blurred view while feeds are added, deleted, moved or imported, articles
+  are marked read, or the database is cleaned.
+- The window shows one page at a time, after Instapaper: the list, the sources or the article in a
+  centred column. The reader toolbar slides away while you read down and returns when you scroll up.
+- A spinner while the widget moves from the popup to its window.
+- Keyboard shortcuts open in their own window from F1 or the **!** button in Settings; the list
+  left the Settings page.
+- The reader covers a new article with a spinner until its layout settles, then scrolls to the
+  saved position; scrolling is blocked meanwhile.
 
 ### Changed
 
-- The panel list stays empty while a window is open, so the same articles are not shown twice.
-- Change load opml load from QML XHR based into executable cat based
-
-### Fixed
-
-- Closing a widget instance no longer stops a backend that another instance started.
-- A moved backend port is followed at once, because the bootstrap re-runs when a health probe fails.
-- The scope menu is built once and its bold rows update in place, instead of the menu being rebuilt on every open.
-- Site icons: a raster icon is preferred over SVG when a site declares both, `url('#id')` 
-  is normalized so SVG gradients keep rendering, and a theme glyph replaces a cached icon that cannot be drawn.
-
-## 1.10.0
+- New look, after the KDE Human Interface Guidelines. The list header is a Kirigami toolbar with
+  Refresh, Mark All as Read and Add Feed beside the source button, then Open in Window and Settings,
+  and a search field under it. Rows use the theme's solid selection colour and the rating icons.
+  A wide popup shows list and reader side by side, and from 56 grid units a source
+  sidebar. The reader toolbar labels its buttons when there is room. Settings follows System
+  Settings with headings and check boxes. Confirmations are KDE prompt dialogs and the Undo notice
+  is an inline message.
 
 ### Added
 

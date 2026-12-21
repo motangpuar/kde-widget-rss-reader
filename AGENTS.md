@@ -85,7 +85,7 @@ supervisor per deployment:
   exits when its published `endpoint.json` disappears or names another pid — a daemon whose
   runtime dir was removed is unreachable and must not keep refreshing the database.
 - **Idle means running time**: `Runtime.clock` defaults to `time.monotonic` and `AutoRefresher`
-  folds wall-clock jumps into a skew. Never measure lifetime with `time.time()`: it advances
+  ages each feed on the monotonic clock once it has seen it. Never measure lifetime with `time.time()`: it advances
   during suspend and jumps on NTP steps, which killed a daemon after a laptop slept (issue #2).
 - **Single instance** = `flock` on `~/.local/share/knews-curator/knewsd.lock` (data dir, *not*
   the session runtime dir, which is deleted on logout and would hand a second daemon a fresh
@@ -131,6 +131,7 @@ docs/{ARCHITECTURE,API,DEVELOPMENT}.md   developer and operator docs
 backend/knewsd/{config,db,feeds,readability,fetch,api,__main__}.py
 plasmoid/io.github.infidel.newscurator/contents/backend/{bootstrap.sh,knewsd.pyz}
 backend/tests/
+tests/qml/                              # qmltestrunner: keys, focus, accessible names
 plasmoid/io.github.infidel.newscurator/  # KPackage root (metadata.json + contents/)
 systemd/knewsd.service
 icons/                                  # theme icons installed to hicolor
@@ -150,6 +151,41 @@ LICENSE
   retry poll exists only as a fallback for a slow backend.
 - **`onBackendPortChanged` reloads only when the widget is not `backendUp`**: the endpoint line
   arrives right after the first successful sync, so reloading there repainted identical rows.
+
+## Look (QML)
+- After the KDE Human Interface Guidelines: stock Kirigami and Plasma controls, actions as
+  plain header buttons (no overflow menu, `Kirigami.ActionToolBar` also builds its buttons late), no hover-only controls
+  except the row star.
+- A window (`windowed`) is always one page, after Instapaper: list, Sources or article in a centred
+  column (`pageColumn`, 42 grid units), and the reader toolbar slides away while reading down.
+- `NewsWindow` paints a spinner, then loads `MainView` in one go (0.75 s). Do not use an
+  asynchronous `Loader` there: it took 8 s.
+- In the popup, panes follow `MainView.panes`: 1 below 38 grid units, list and reader from 38, plus
+  `Sidebar.qml` (Window colour set) from 56. Beside the list, `followSelection` opens the selected row.
+- Colours come from the theme unchanged: selection is a solid `highlightColor` with
+  `highlightedTextColor`, stars are the `rating` icons. No derived accents.
+- Settings is a System Settings page: separator, level 3 heading, grey explanation, check boxes.
+  Notices are `Kirigami.InlineMessage`; confirmations put the affirmative button before Cancel.
+  Bulk import, OPML and backend controls sit behind *Show Advanced Settings* (`showAdvanced`).
+- Source choice below 56 grid units is the Sources page in `MainView` (a `Sidebar` with
+  `grouped: true`, `chooseOnMove: false` and a filter), after Mail's Mailboxes. The reader toolbar is
+  Back, Star, `Aa` (one panel), window, browser. `takeFocus()` does nothing while the page or the
+  busy dialog is open.
+- Bulk writes listed in `Api.busyRoutes` raise `busyCount`; `MainView` blurs `content` and shows
+  the busy dialog for at least 400 ms. Star, read and progress writes stay silent.
+- In a `RowLayout` toolbar never give a child `Layout.fillHeight`: it propagates up and the toolbar
+  claims the whole reader height.
+- Reader progress: `ReaderView.rendering` covers a new article until its height is quiet for
+  300 ms (cap 2.5 s), then restores `article.progress`; `progressReported` carries only increases.
+
+## Keyboard and accessibility (QML)
+- Keys bubble: `ArticleList` and `ReaderView` handle their own, `MainView.handleKey` takes the rest,
+  `goBack()` undoes one level per `Esc` and returns false when nothing is open, so Plasma closes
+  the popup. Text fields keep their letters.
+- `MainView.takeFocus()` is the only place that decides where the focus goes after a view change.
+- The current list row holds the focus; a screen reader reads a row only then.
+- An icon-only button sets `text`: that is its accessible name. The tooltip shows `parent.text`.
+- A new key goes in three places: the handler, the README table, `KeyboardHelp.qml` (F1 or ! in Settings).
 
 ## Rules
 - Backend must stay stdlib-only (host is an immutable OS; no pip installs).

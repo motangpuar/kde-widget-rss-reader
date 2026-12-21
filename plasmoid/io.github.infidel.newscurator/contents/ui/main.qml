@@ -1,14 +1,19 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.plasma5support as P5Support
 import "Api.js" as Api
 
 PlasmoidItem {
     id: root
-    hideOnWindowDeactivate: !sheet.pickerOpen
+    // The sheets live in the full representation, so they report their file dialogs here. The popup
+    // must stay open while a dialog holds the focus.
+    property bool filePickerOpen: false
+    hideOnWindowDeactivate: !filePickerOpen
 
     // Global Spinner connector
     property bool spinnerLoading: false
@@ -44,7 +49,6 @@ PlasmoidItem {
         return i18n("127.0.0.1:%1", backendPort)
     }
     readonly property var prefs: serverPrefs
-    readonly property bool compactUi: width < Kirigami.Units.gridUnit * 34
 
     // ------------------------------------------------------------- data state
     property var feeds: []
@@ -57,6 +61,9 @@ PlasmoidItem {
     })
     property var items: []
     property int totalItems: 0
+    property bool moreItems: false
+    // Row the keyboard is on. It lives here so the popup, the window and the reader agree on it.
+    property int currentRow: 0
     property bool loadingItems: false
     // The query the rows on screen belong to, and the one a request is out for. A list refresh
     // for the same view must not blank the pane (that is the startup blink); only a real
@@ -129,8 +136,18 @@ PlasmoidItem {
                                          : (serifPref ? "Noto Serif" : "Noto Sans")
     readonly property int readerPadding: prefs.reader_padding || 100
 
+    // Writes in flight that change many rows (Api.busyRoutes); the views show the busy dialog.
+    property int busyCount: 0
+    property string busyKind: ""
+    readonly property var busyHandler: function (kind, delta) {
+        if (delta > 0)
+            root.busyKind = kind
+        root.busyCount = Math.max(0, root.busyCount + delta)
+    }
+
     // ------------------------------------------------------------------ wiring
     Component.onCompleted: {
+        Api.addBusyHandler(busyHandler)
         if (channelPort > 0) {
             Api.setPort(channelPort)
             loadState()
@@ -145,10 +162,11 @@ PlasmoidItem {
     // The widget is the supervisor: when it goes away, so does the daemon it started.
     // bootstrap.sh refuses to touch a backend it did not start (e.g. the systemd unit), and the
     // daemon also reaps itself after KNEWS_IDLE_EXIT seconds without a request.
-    // Only the instance that started the daemon stops it. A second client (plasmawindowed, a
-    // duplicate widget) adopts the running daemon, and stopping that on exit used to take the
+    // Only the instance that started the daemon stops it. A second client (a duplicate widget)
+    // adopts the running daemon, and stopping that on exit used to take the
     // panel widget offline until its supervisor noticed.
     Component.onDestruction: {
+        Api.removeBusyHandler(busyHandler)
         if (backendLauncher.startedHere)
             backendLauncher.stop()
     }
@@ -199,6 +217,8 @@ PlasmoidItem {
     }
 
     function setUpdateState(version) {
+        if (version !== updateVersion)
+            updateNotes = ""
         updateVersion = version
         Plasmoid.configuration.availableVersion = version
         updateUrl = version.length > 0 ? releaseUrl(version) : ""
@@ -315,101 +335,96 @@ PlasmoidItem {
         notifyDataSource.connectSource("xdg-open " + shellQuote(target))
     }
 
-    // ------------------------------------------------------- windowed mode
-    // "Open in a window" runs a second instance of this applet through plasmawindowed, which KWin
-    // treats as a normal toplevel: movable, resizable, tileable. The panel instance stays alive and
-    // reports the window in the strip. Detection uses the process, so a crash or a killed window
-    // clears the state without any handshake.
-    readonly property string windowedPattern: "^plasmawindowed io\\.github\\.infidel\\.newscurator$"
-    // Which process hosts this QML. plasmawindowed hosts the window instance, plasmashell the
-    // panel one. Without this the window instance sees its own process in the probe and hides its
-    // own list after the first navigation.
-    readonly property bool windowedInstance: {
-        var args = Qt.application.arguments || []
-        for (var i = 0; i < args.length; ++i) {
-            if (String(args[i]).indexOf("plasmawindowed") >= 0)
-                return true
+    // ---------------------------------------------------------------- window
+    // "Open in a window" moves the view from the popup into a window of this same instance. Both
+    // read the same properties, so nothing has to be handed over, probed or kept in step.
+    property var newsWindow: null
+    readonly property bool windowOpen: newsWindow !== null
+    readonly property bool windowLoading: newsWindow !== null && !newsWindow.ready
+    readonly property var config: Plasmoid.configuration
+
+    // The widget's keyboard shortcut (Configure → Keyboard Shortcuts) opens the window, or closes it
+    // when it is in front. A click on the panel icon still opens the popup.
+    activationTogglesExpanded: false
+    Connections {
+        target: Plasmoid
+        function onActivated() {
+            if (root.newsWindow && root.newsWindow.active)
+                root.closeWindow()
+            else
+                root.openWindow()
         }
-        return false
     }
-    property bool windowedActive: false
-    property bool windowedPending: false
-    // The window instance applies the handover state once, after the backend answers: at
-    // Component.onCompleted the channel port is still unknown in socket mode.
-    property bool windowStateApplied: false
+
+    Component {
+        id: windowComponent
+        NewsWindow {}
+    }
+
+    // Deferred: the button that asks for the window is destroyed when the view moves.
+    function openWindow() {
+        Qt.callLater(root.createWindow)
+    }
+
+    function createWindow() {
+        if (newsWindow) {
+            showWindow()
+            return
+        }
+        newsWindow = windowComponent.createObject(root, {
+            "applet": root,
+            "width": config.windowWidth || Kirigami.Units.gridUnit * 62,
+            "height": config.windowHeight || Kirigami.Units.gridUnit * 44
+        })
+        if (!newsWindow) {
+            showNotice(i18n("Could not open a window"))
+            return
+        }
+        showWindow()
+        if (Plasmoid.formFactor !== PlasmaCore.Types.Planar)
+            root.expanded = false
+    }
+
+    function showWindow() {
+        if (!newsWindow)
+            return
+        if (newsWindow.visibility === Window.Hidden || newsWindow.visibility === Window.Minimized)
+            newsWindow.show()
+        newsWindow.raise()
+        newsWindow.requestActivate()
+    }
+
+    // The shortcut list, one window per applet, made on first use.
+    property var keyboardWindow: null
+    Component {
+        id: keyboardComponent
+        KeyboardHelp {}
+    }
+    function showKeyboardHelp() {
+        if (!keyboardWindow)
+            keyboardWindow = keyboardComponent.createObject(root)
+        keyboardWindow.show()
+        keyboardWindow.raise()
+        keyboardWindow.requestActivate()
+    }
+
+    function closeWindow() {
+        var closing = newsWindow
+        if (!closing)
+            return
+        if (closing.visibility === Window.Windowed) {
+            config.windowWidth = closing.width
+            config.windowHeight = closing.height
+        }
+        newsWindow = null
+        closing.destroy()
+    }
+
     // Star toggles applied locally before the server answers; cleared when fresh rows arrive.
     property var starOverrides: ({})
     // Ids the server reports as starred. Merged under the local overrides so a star set in the
     // window instance, in the reader, or by another client shows up without reloading the rows.
     property var serverStars: ({})
-
-    // What the window should show: the same filter, and the article if the reader is open.
-    function windowSnapshot() {
-        return {
-            "view": view,
-            "feed": selectedFeedId,
-            "folder": selectedFolder,
-            "item": readerOpen ? currentItemId : 0
-        }
-    }
-
-    function openWindowed() {
-        if (windowedActive) {
-            showNotice(i18n("Already open in a window"))
-            return
-        }
-        windowedPending = true
-        // Hand the state over first: the window instance asks for it as soon as it loads. A failed
-        // post still opens the window, just on the defaults.
-        var snapshot = windowSnapshot()
-        Api.request("POST", "/api/window-state", snapshot, function (status) {
-            windowDataSource.connectSource("setsid plasmawindowed io.github.infidel.newscurator "
-                                           + ">/dev/null 2>&1 &")
-            showNotice(i18n("Opening in a window…"))
-            windowedCheck.restart()
-            // The article now lives in the window; the panel returns to the clean display.
-            if (readerOpen)
-                readerOpen = false
-        })
-    }
-
-    // The panel copy never keeps the reader on screen while a window runs: the reader belongs to
-    // the window, and the panel shows the "window mode" block instead.
-    onWindowedActiveChanged: {
-        if (windowedActive && !windowedInstance && readerOpen) {
-            readerOpen = false
-            console.info("newscurator windowed: reader closed in the panel")
-        }
-    }
-
-    // Runs once, only in the window instance.
-    function applyWindowState() {
-        Api.request("GET", "/api/window-state", null, function (status, data) {
-            var state = (status === 200 && data) ? (data.state || {}) : {}
-            if (state.view === "starred" || state.view === "all" || state.view === "unread")
-                view = state.view
-            selectedFeedId = Number(state.feed || 0)
-            selectedFolder = state.folder || ""
-            if (Number(state.item || 0) > 0)
-                currentItemId = Number(state.item)
-            console.info("newscurator window state:", JSON.stringify(state))
-            loadItems(true)
-            if (Number(state.item || 0) > 0) {
-                console.info("newscurator window opens item", Number(state.item))
-                openItem(Number(state.item))
-            }
-        })
-    }
-
-    function closeWindowed() {
-        windowDataSource.connectSource("pkill -f " + shellQuote(windowedPattern))
-        showNotice(i18n("Closing the window"))
-        windowedCheck.restart()
-    }
-
-    function checkWindowed() {
-        windowDataSource.connectSource("pgrep -f " + shellQuote(windowedPattern) + " | wc -l")
-    }
 
     // ------------------------------------------------------------ icons
     function refreshIcons() {
@@ -495,6 +510,7 @@ PlasmoidItem {
         repeat: true
         running: !root.backendUp && !root.backendStoppedByUser
         onTriggered: {
+            Api.expire()
             if (backendLauncher.busy)
                 return
             root.supervisorAttempts = Math.min(root.supervisorAttempts + 1, 8)
@@ -547,54 +563,6 @@ PlasmoidItem {
         }
     }
 
-    // Carries the plasmawindowed commands and the process probe. One source per call, disconnected
-    // when the command finishes.
-    P5Support.DataSource {
-        id: windowDataSource
-        engine: "executable"
-        connectedSources: []
-        onNewData: (sourceName, data) => {
-            var out = String((data && data["stdout"]) || "").trim()
-            if (sourceName.indexOf("pgrep") === 0) {
-                var active = !root.windowedInstance && out.length > 0 && out !== "0"
-                if (active)
-                    root.windowedPending = false
-                if (active !== root.windowedActive) {
-                    root.windowedActive = active
-                    console.info("newscurator windowed:", active)
-                }
-            }
-            windowDataSource.disconnectSource(sourceName)
-        }
-    }
-
-    // One probe, adaptive interval: fast while a window exists so a close is noticed quickly,
-    // slow otherwise. It must run in both states, including when the window was started by hand
-    // with plasmawindowed rather than with the button.
-    Timer {
-        id: windowedProbe
-        interval: root.windowedActive ? 5000 : 15000
-        repeat: true
-        running: !root.windowedInstance
-        onTriggered: root.checkWindowed()
-    }
-
-    Timer {
-        id: windowedCheck
-        interval: 1500
-        repeat: false
-        onTriggered: root.checkWindowed()
-    }
-
-    // Give up on the pending spinner if the window never appears (plasmawindowed missing).
-    Timer {
-        id: windowedPendingTimeout
-        interval: 8000
-        repeat: false
-        running: root.windowedPending
-        onTriggered: root.windowedPending = false
-    }
-
     // Detection, not recovery: the 60 s sync is too slow to notice an OOM kill, and the supervisor
     // below only arms once backendUp is false. One local health call every 15 s costs nothing and
     // keeps worst-case recovery under 20 s (detect <= 15 s + first backoff 5 s).
@@ -603,7 +571,14 @@ PlasmoidItem {
         interval: 15000
         repeat: true
         running: root.backendUp
+        property int ticks: 0
         onTriggered: {
+            Api.expire()
+            // Every fourth probe is the full sync, so a healthy backend gets one poll, not two.
+            if (++ticks % 4 === 0) {
+                root.loadState(false)
+                return
+            }
             // /api/state instead of /api/health: same liveness answer, plus counts and the starred
             // ids, so a star toggled in another instance lands here within one poll.
             Api.request("GET", "/api/state", null, function (status, data) {
@@ -656,11 +631,16 @@ PlasmoidItem {
     }
 
     Timer {
+        // Only while offline: it adopts a backend that another instance started. backendHealth does
+        // the sync while the backend is up.
         id: syncTimer
         interval: 60000
         repeat: true
-        running: true
-        onTriggered: root.loadState(false)
+        running: !root.backendUp
+        onTriggered: {
+            Api.expire()
+            root.loadState(false)
+        }
     }
 
     Timer {
@@ -697,10 +677,6 @@ PlasmoidItem {
                 statusMessage = ""
                 supervisorAttempts = 0
                 backendRetry.stop()
-                if (root.windowedInstance && !root.windowStateApplied) {
-                    root.windowStateApplied = true
-                    root.applyWindowState()
-                }
                 feeds = data.feeds || []
                 folders = data.folders || []
                 counts = data.counts || root.counts
@@ -742,9 +718,10 @@ PlasmoidItem {
                 // Real navigation: the old rows belong to another feed or search term.
                 items = []
                 totalItems = 0
+                currentRow = 0
             }
         } else {
-            if (loadingItems || items.length >= totalItems || query !== shownQuery)
+            if (loadingItems || !moreItems || items.length === 0 || query !== shownQuery)
                 return
         }
         loadingItems = true
@@ -752,9 +729,16 @@ PlasmoidItem {
         // Switching views while a request is out must not let the older answer land: only the
         // newest request owns loadingItems, totalItems and the rows.
         var requestId = ++root.itemRequestId
-        var path = "/api/items?limit=60&" + query
-        if (reset === false)
-            path += "&offset=" + items.length
+        // A reload of the same view asks for as many rows as it shows, so the list keeps its length
+        // and scroll position. The next page starts after the last row, not at an offset: reading an
+        // item removes it from the unread view and would shift every offset.
+        var limit = reset !== false && query === shownQuery
+                  ? Math.max(60, Math.min(400, items.length)) : 60
+        var path = "/api/items?limit=" + limit + "&" + query
+        if (reset === false) {
+            var last = items[items.length - 1]
+            path += "&before=" + last.published + "," + last.id
+        }
         Api.request("GET", path, null, function (status, data) {
             if (requestId !== root.itemRequestId)
                 return
@@ -766,6 +750,7 @@ PlasmoidItem {
             }
             backendUp = true
             totalItems = data.total || 0
+            moreItems = !!data.more
             // Server data is authoritative again: local star overrides have served their purpose.
             reconcileStarOverrides(data.items || [])
             if (reset === false && query === shownQuery)
@@ -805,8 +790,30 @@ PlasmoidItem {
         loadItems(true)
     }
 
+    // Opens the article before or after the current one. A reload can drop the open article from the
+    // unread view; the row it had then holds its successor.
+    function openAdjacent(step) {
+        var row = -1
+        for (var i = 0; i < items.length; ++i) {
+            if (items[i].id === currentItemId)
+                row = i
+        }
+        var target = row >= 0 ? row + step : (step > 0 ? currentRow : currentRow - 1)
+        if (target >= items.length - 5)
+            loadMore()
+        if (target < 0 || target >= items.length) {
+            showNotice(step > 0 ? i18n("This is the last article") : i18n("This is the first article"))
+            return
+        }
+        openItem(items[target].id)
+    }
+
     function openItem(id) {
         currentItemId = id
+        for (var i = 0; i < items.length; ++i) {
+            if (items[i].id === id)
+                currentRow = i
+        }
         if ((prefs.open_external | 0) === 1) {
             var row = itemById(id)
             if (row && row.url)
@@ -817,12 +824,20 @@ PlasmoidItem {
         article = null
         var readParam = (prefs.auto_mark_read | 0) === 1 ? "&read=1" : ""
         Api.request("GET", "/api/item?id=" + id + readParam, null, function (status, data) {
+            // The user opened another article, or closed the reader, before this one arrived.
+            var current = id === currentItemId && readerOpen
             if (status !== 200 || !data) {
-                fail(status)
+                if (status === 0)
+                    fail(status)
+                if (current) {
+                    readerOpen = false
+                    showNotice(i18n("Could not open that article"))
+                }
                 return
             }
             backendUp = true
-            article = data
+            if (current)
+                article = data
             if ((prefs.auto_mark_read | 0) === 1) {
                 markLocalRead(id)
                 refreshCounts()
@@ -836,6 +851,23 @@ PlasmoidItem {
                 return items[i]
         }
         return null
+    }
+
+    // How far the reader got in an article, 0 to 100. The list row shows it; the reader
+    // returns to it on the next open.
+    function saveProgress(id, percent) {
+        var copy = items.slice()
+        for (var i = 0; i < copy.length; ++i) {
+            if (copy[i].id === id && (copy[i].progress | 0) < percent) {
+                copy[i].progress = percent
+                items = copy
+                break
+            }
+        }
+        Api.request("POST", "/api/item", { "id": id, "progress": percent }, function (status) {
+            if (status === 0)
+                fail(status)
+        })
     }
 
     function markLocalRead(id) {
@@ -910,7 +942,7 @@ PlasmoidItem {
                 showNotice(i18n("Could not update the star"))
                 return
             }
-            refreshCounts()
+            counts = (data && data.counts) || counts
         })
     }
 
@@ -924,13 +956,28 @@ PlasmoidItem {
     }
 
     // Snapshot of what the pending confirmation would touch, so the prompt can name it.
-    readonly property string scopeLabel: selectedFeedId > 0
-                                         ? feedTitle(selectedFeedId)
-                                         : selectedFolder ? selectedFolder
-                                         : (searchText.length > 0 ? i18n("the current search")
-                                                                  : i18n("every feed"))
-    readonly property int scopeUnread: (view === "unread" && searchText.length === 0)
-                                       ? totalItems : (counts.unread || 0)
+    readonly property string scopeLabel: {
+        var scope = selectedFeedId > 0 ? feedTitle(selectedFeedId)
+                                       : (selectedFolder || i18n("every feed"))
+        return searchText.length > 0 ? i18n("%1 matching “%2”", scope, searchText) : scope
+    }
+    // Unread items in the scope; -1 when only the server can count them (a search outside the
+    // unread view).
+    readonly property int scopeUnread: {
+        if (view === "unread")
+            return totalItems
+        if (searchText.length > 0)
+            return -1
+        if (selectedFeedId <= 0 && !selectedFolder)
+            return counts.unread || 0
+        var sum = 0
+        for (var i = 0; i < feeds.length; ++i) {
+            if (selectedFeedId > 0 ? feeds[i].id === selectedFeedId
+                                   : feeds[i].folder === selectedFolder)
+                sum += feeds[i].unread || 0
+        }
+        return sum
+    }
 
     function feedTitle(id) {
         for (var i = 0; i < feeds.length; ++i)
@@ -940,7 +987,7 @@ PlasmoidItem {
     }
 
     function requestMarkAll() {
-        if (scopeUnread <= 0) {
+        if (scopeUnread === 0) {
             showNotice(i18n("Nothing to mark read"))
             return
         }
@@ -950,6 +997,8 @@ PlasmoidItem {
     function markAllRead() {
         var body = selectedFeedId > 0 ? { "feed": selectedFeedId }
                  : selectedFolder ? { "folder": selectedFolder } : {}
+        if (searchText.length > 0)
+            body.q = searchText
         confirmMarkAllOpen = false
         Api.request("POST", "/api/mark-all", body, function (status, data) {
             if (status !== 200 || !data) {
@@ -959,7 +1008,8 @@ PlasmoidItem {
             loadItems(true)
             refreshCounts()
             if (data.changed > 0) {
-                undoMarkAll = body
+                // Undo restores exactly these rows, not items that were read before the sweep.
+                undoMarkAll = data.ids ? { "ids": data.ids } : null
                 showNotice(data.changed === 1 ? i18n("Marked 1 item read")
                                               : i18n("Marked %1 items read", data.changed))
             } else {
@@ -1014,14 +1064,21 @@ PlasmoidItem {
     function reextractCurrent() {
         if (!currentItemId)
             return
+        var id = currentItemId
+        var previous = article
         article = null
-        Api.request("POST", "/api/extract", { "id": currentItemId }, function (status, data) {
+        Api.request("POST", "/api/extract", { "id": id }, function (status, data) {
             if (status === 200 && data) {
-                article = data
+                if (id === currentItemId)
+                    article = data
                 loadItems(true)
-            } else {
-                fail(status)
+                return
             }
+            if (status === 0)
+                fail(status)
+            if (id === currentItemId)
+                article = previous
+            showNotice(i18n("Could not reload that article"))
         })
     }
 
@@ -1060,6 +1117,7 @@ PlasmoidItem {
         addFeedOpen = false
         statusMessage = i18n("Adding %1…", url)
         Api.request("POST", "/api/feeds", { "url": url, "folder": folder }, function (status, data) {
+            spinnerLoading = false
             if (status === 200 && data) {
                 statusMessage = ""
                 loadState(true)
@@ -1109,6 +1167,7 @@ PlasmoidItem {
     function importOpml(text) {
         settingsOpen = false
         Api.request("POST", "/api/opml", { "opml": text }, function (status, data) {
+            spinnerLoading = false
             if (status !== 200 || !data) {
                 showNotice(i18n("OPML import failed. Check the file and try again."))
                 return
@@ -1130,7 +1189,6 @@ PlasmoidItem {
                            + (failures.length > 3 ? i18n(" and %1 more", failures.length - 3) : ""))
             }
             loadState(true)
-            spinnerLoading = false
         })
     }
 
@@ -1186,275 +1244,61 @@ PlasmoidItem {
         Layout.minimumWidth: Kirigami.Units.gridUnit * 24
         Layout.minimumHeight: Kirigami.Units.gridUnit * 16
 
-        Rectangle {
+        Loader {
             anchors.fill: parent
-            color: Kirigami.Theme.backgroundColor
-            radius: Kirigami.Units.smallSpacing
-        }
-
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: 1
-            spacing: 0
-
-            // One pane at a time: the reader replaces the list at every widget size. A side-by-side
-            // split broke down as soon as the widget was resized (both panes fought over the width
-            // and the reader ended up a sliver at the edge), and the reader caps its own text width.
-            ArticleList {
-                id: list
-                Layout.fillHeight: true
-                Layout.fillWidth: !root.readerOpen
-                Layout.minimumWidth: Kirigami.Units.gridUnit * 14
-                visible: !root.readerOpen
-                textScale: (root.prefs.list_scale || 100) / 100
-                items: root.items
-                starOverrides: root.starOverrides
-                total: root.totalItems
-                currentItemId: root.currentItemId
-                view: root.view
-                loading: root.loadingItems
-                refreshRunning: root.refreshRunning
-                searchText: root.searchText
-                backendUp: root.backendUp
-                serverStars: root.serverStars
-                backendEverUp: root.backendEverUp
-                backendStopped: root.backendStoppedByUser
-                windowedActive: root.windowedActive
-                windowedHost: root.windowedInstance
-                windowedPending: root.windowedPending
-                backendRetrying: !root.backendUp && !root.backendStoppedByUser
-                updateVersion: root.updateVersion
-                statusMessage: root.statusMessage
-                selectionTitle: root.selectedTitle()
-                thumbBase: root.channelPort > 0
-                           ? "http://127.0.0.1:" + root.channelPort + "/api/thumb?id=" : ""
-                iconFor: (feedId) => root.feedIcon(feedId)
-                selectedFeedId: root.selectedFeedId
-                selectedFolder: root.selectedFolder
-                feeds: root.feeds
-                folders: root.folders
-                onItemActivated: (id) => root.openItem(id)
-                onStarToggled: (id, starred) => root.toggleStar(id, starred)
-                onViewRequested: (name) => { root.view = name; root.loadItems(true) }
-                onSearchChanged: (text) => { root.searchText = text; searchTimer.restart() }
-                onRefreshRequested: root.startRefresh()
-                onMarkAllRequested: root.requestMarkAll()
-                onSourceSelected: (kind, value) => {
-                    if (kind === "view")
-                        root.selectSmart(value)
-                    else if (kind === "folder")
-                        root.selectFolder(value)
-                    else
-                        root.selectFeed(Number(value))
-                }
-                onAddFeedRequested: { root.addFeedFolder = ""; root.addFeedOpen = true }
-                onSettingsRequested: root.settingsOpen = true
-                onLoadMoreRequested: root.loadMore()
-                onRestartRequested: root.backendAction("restart")
-                onUpdateRequested: root.showUpdate()
-                onUpdateSkipRequested: root.skipUpdate()
-                onWindowedRequested: root.openWindowed()
-                onWindowedCloseRequested: root.closeWindowed()
-                // Global Spinner
-                spinnerLoading: root.spinnerLoading
-            }
-
-            ReaderView {
-                id: reader
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                visible: root.readerOpen
-                article: root.article
-                lastItemId: root.currentItemId
-                readBg: root.readBg
-                readFg: root.readFg
-                readLink: root.readLink
-                bodyFamily: root.bodyFamily
-                bodyFontSize: root.bodyFontSize
-                lineHeightPercent: root.prefs.line_height || 160
-                paddingPercent: root.readerPadding
-                themeName: root.readerTheme
-                prefs: root.prefs
-                compactMode: root.compactUi
-                feedTitle: root.article ? (root.article.feed_title || "") : ""
-                feedIcon: root.article ? root.feedIcon(root.article.feed_id) : ""
-                onClosed: root.readerOpen = false
-                onStarToggled: (id, starred) => root.toggleStar(id, starred)
-                onOpenExternal: (url) => Qt.openUrlExternally(url)
-                onReextractRequested: root.reextractCurrent()
-                windowedHost: root.windowedInstance
-                onOpenWindowRequested: root.openWindowed()
-                onPrefsEdited: (values) => root.setPrefs(values)
-                onFontScaleChanged: (delta) => root.setPref("font_scale",
-                    Math.max(80, Math.min(170, root.fontScale + delta)))
+            focus: true
+            active: !root.windowOpen
+            sourceComponent: MainView {
+                applet: root
+                windowed: false
             }
         }
 
-        AddFeedSheet {
-            anchors.fill: parent
-            visible: root.addFeedOpen
-            folders: root.folders
-            presetFolder: root.addFeedFolder
-            onAccepted: (url, folder) => root.addFeed(url, folder)
-            onCancelled: root.addFeedOpen = false
-        }
-
-        UpdateDialog {
-            anchors.fill: parent
-            visible: root.updateDialogOpen
-            installedVersion: root.installedVersion
-            version: root.updateVersion
-            notes: root.updateNotes
-            publishedAt: root.updatePublished
-            url: root.updateUrl
-            loading: root.updateNotesLoading
-            errorText: root.updateNotesError
-            onOpenRequested: root.openUpdate()
-            onSkipRequested: {
-                root.skipUpdate()
-                root.updateDialogOpen = false
-            }
-            onDismissed: root.updateDialogOpen = false
-        }
-
-        SettingsSheet {
-            anchors.fill: parent
-            visible: root.settingsOpen
-            prefs: root.prefs
-            feeds: root.feeds
-            backendUp: root.backendUp
-            exportDir: root.exportDir
-            connectionMode: root.connectionMode
-            backendPort: root.configuredPort
-            socketPath: root.configuredSocket
-            backendEndpoint: root.backendEndpointText
-            updateCheckEnabled: Plasmoid.configuration.updateCheck
-            installedVersion: root.installedVersion
-            updateVersion: root.updateVersion
-            skippedVersion: Plasmoid.configuration.skippedVersion || ""
-            onUpdateCheckToggled: (enabled) => {
-                Plasmoid.configuration.updateCheck = enabled
-                if (enabled)
-                    root.checkForUpdate(true)
-                else
-                    root.updateVersion = ""
-            }
-            onUpdateCheckRequested: root.checkForUpdate(true)
-            onUpdateDetailsRequested: root.showUpdate()
-            updateChecking: root.updateChecking
-            iconsRunning: root.iconsRunning
-            iconsDone: root.iconsDone
-            iconsTotal: root.iconsTotal
-            onIconsRefreshRequested: root.refreshIcons()
-            onUpdateSkipCleared: {
-                Plasmoid.configuration.skippedVersion = ""
-                root.checkForUpdate(true)
-            }
-            onClosed: root.settingsOpen = false
-            onBackendSettingsChanged: (mode, port, path) => root.setBackendConnection(mode, port, path)
-            onBackendActionRequested: (action) => root.backendAction(action)
-            onPrefChanged: (key, value) => root.setPref(key, value)
-            onPrefsPatched: (values) => root.setPrefs(values)
-            onRefreshNowRequested: root.startRefresh()
-            onImportOpml: (text) => root.importOpml(text)
-            onDeleteFeedRequested: (id) => root.deleteFeed(id)
-            onSubscriptionsChanged: root.loadState(false)
-            onAddFeedRequested: (folder) => {
-                root.addFeedFolder = folder
-                root.settingsOpen = false
-                root.addFeedOpen = true
-            }
-            onFeedsAdded: (added, failed) => {
-                root.settingsOpen = false
-                root.loadState(true)
-                if (failed === 0)
-                    root.showNotice(added === 1 ? i18n("Added 1 feed")
-                                                : i18n("Added %1 feeds", added))
-                else
-                    root.showNotice(i18n("Added %1, %2 failed", added, failed))
-            }
-            onSpinnerRequested: (on) => root.spinnerLoading = on
-
-        }
-
-        // One explicit confirmation for the destructive sweep instead of a timing window.
-        ConfirmSheet {
-            anchors.fill: parent
-            visible: root.confirmMarkAllOpen
-            title: i18n("Mark everything read?")
-            message: root.scopeUnread === 1
-                     ? i18n("1 unread item in %1 becomes read.", root.scopeLabel)
-                     : i18n("%1 unread items in %2 become read.", root.scopeUnread, root.scopeLabel)
-            detail: i18n("The notice banner keeps an Undo button for a few seconds afterwards.")
-            confirmLabel: i18n("Mark read")
-            confirmIcon: "mail-mark-read"
-            onConfirmed: root.markAllRead()
-            onCancelled: root.confirmMarkAllOpen = false
-        }
-    Kirigami.ShadowedRectangle {
-        id: noticeBar
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: Kirigami.Units.smallSpacing
-        width: Math.min(parent.width - 2 * Kirigami.Units.smallSpacing,
-                        noticeText.implicitWidth
-                        + (undoButton.visible ? undoButton.implicitWidth : 0)
-                        + closeButton.implicitWidth
-                        + Kirigami.Units.gridUnit * 3)
-        height: Math.max(noticeText.implicitHeight,
-                         undoButton.visible ? undoButton.implicitHeight : 0,
-                         closeButton.implicitHeight)
-                + Kirigami.Units.smallSpacing * 2
-        radius: Kirigami.Units.smallSpacing
-        color: Kirigami.Theme.backgroundColor
-        border.width: 1
-        border.color: Kirigami.Theme.textColor
-        opacity: root.notice.length > 0 ? 0.97 : 0
-        visible: opacity > 0
-    
-        shadow.size: Kirigami.Units.gridUnit
-        shadow.yOffset: 2
-        shadow.color: Qt.rgba(0, 0, 0, 0.35)
-    
-        Behavior on opacity { NumberAnimation { duration: 120 } }
-    
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: Kirigami.Units.smallSpacing * 2
-            anchors.rightMargin: Kirigami.Units.smallSpacing
+        ColumnLayout {
+            anchors.centerIn: parent
+            width: parent.width * 0.8
+            visible: root.windowOpen
             spacing: Kirigami.Units.smallSpacing
-    
+
+            PlasmaComponents3.BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                visible: root.windowLoading
+                running: visible
+                implicitWidth: Kirigami.Units.iconSizes.large
+                implicitHeight: implicitWidth
+            }
+            Kirigami.Icon {
+                Layout.alignment: Qt.AlignHCenter
+                visible: !root.windowLoading
+                source: "window-new"
+                implicitWidth: Kirigami.Units.iconSizes.huge
+                implicitHeight: implicitWidth
+                opacity: 0.4
+            }
             Text {
-                id: noticeText
                 Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                text: root.notice
-                color: Kirigami.Theme.textColor
+                horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                maximumLineCount: 4
-                elide: Text.ElideRight
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.75)
+                color: Kirigami.Theme.textColor
+                text: root.windowLoading ? i18n("Opening the window…")
+                                         : i18n("News Curator is open in a window.")
             }
-    
-            PlasmaComponents3.Button {
-                id: undoButton
-                Layout.alignment: Qt.AlignVCenter
-                visible: root.undoMarkAll !== null
-                text: i18n("Undo")
-                icon.name: "edit-undo"
-                onClicked: root.undoMarkAllRead()
-            }
-    
-            PlasmaComponents3.ToolButton {
-                id: closeButton
-                Layout.alignment: Qt.AlignTop
-                icon.name: "window-close"
-                display: AbstractButton.IconOnly
-                onClicked: root.notice = ""
-                PlasmaComponents3.ToolTip { text: i18n("Dismiss") }
+            RowLayout {
+                visible: !root.windowLoading
+                Layout.alignment: Qt.AlignHCenter
+                spacing: Kirigami.Units.smallSpacing
+
+                PlasmaComponents3.Button {
+                    text: i18n("Show window")
+                    icon.name: "window"
+                    onClicked: root.showWindow()
+                }
+                PlasmaComponents3.Button {
+                    text: i18n("Move back here")
+                    icon.name: "window-close"
+                    onClicked: root.closeWindow()
+                }
             }
         }
-    }
-
     }
 }
