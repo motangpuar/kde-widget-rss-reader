@@ -303,8 +303,9 @@ FocusScope {
         // the same way. Choosing a row, Done or Esc returns to the list.
         Item {
             id: sourcesPage
-            x: list.x
-            y: list.y
+            // list.x and list.y count from the RowLayout, which has a margin.
+            x: list.parent.x + list.x
+            y: list.parent.y + list.y
             width: list.width
             height: list.height
             clip: true

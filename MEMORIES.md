@@ -167,6 +167,8 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
    menu.
 
 ## Chronological History
+- 2026-12-21: release 1.11.0 cut from `main`. Changelog: the 1.10.0 heading and about 20 fixes had been
+  lost in an edit, rebuilt from history. README images are test renders with live feeds, not captures.
 - 2026-12-21: on `feat/kde-design`: `Aa` panel, Sources page, busy dialog, Delete All Feeds, F1 key
   window, single-page window with a spinner. An asynchronous Loader for the window took 8 s, a plain
   one 0.75 s. Offscreen tests miss GPU, theme and timing faults: check with QT_QPA_PLATFORM=wayland.

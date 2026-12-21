@@ -8,46 +8,64 @@ Releases before 1.10.0 are described on the
 
 ## 1.11.0
 
-### Notice
-
-- This is a pre-release under active development. Expect changes before 1.11.0 is final.
-
 ### Added
 
-- OPML import from the follow sheet.
-- Window mode. A button in the list and in the reader moves the widget from the popup to its own
-  window, with the same feed and article. Closing the window, or *Move back here* in the popup,
-  returns it. The window remembers its size.
-- Keyboard control of the list, the reader and the sheets. The README and *Settings → Keyboard* list the keys.
+- Window mode. A button in the header and the reader moves the widget from the popup to its own
+  window. The window shows one centred page at a time: the list, the sources or the article. The
+  reader toolbar slides away while you read down and returns when you scroll up.
+- Reading progress. The reader reopens an article where you left it, and the list shows a bar and
+  the percentage for started articles.
+- A *Sources* page with unread counts, a check on the current source and a filter field.
+- An **Aa** panel in the reader with text size, theme, font, spacing and margins.
+- Keyboard control of the list, the reader and the sheets. F1 or the **!** button in Settings lists
+  the keys in a window.
 - Names and roles for screen readers on rows, buttons, sheets and notices.
-- Reading progress: the reader remembers how far you read each article, reopens it there, and the
-  list shows a bar and the percentage for started articles (`progress` in the API).
-- *Settings → Storage* shows the database and image cache sizes and removes old read articles and
-  unused images (`POST /api/clean`, `GET /api/storage`). Removed articles do not return on refresh.
-- A *Sources* page after Mail's Mailboxes replaces the nested source menu in the narrow layout:
-  grouped rounded lists with counts, a check on the current source and a filter field.
-- The reader toolbar is Back, Star, **Aa**, window and browser. **Aa** opens one panel with text
-  size, theme circles, fonts, spacing, margins and Reload Full Article.
-- *Delete All Feeds…* in *Settings → Storage* (`POST /api/feeds/delete-all`).
-- A busy dialog over the blurred view while feeds are added, deleted, moved or imported, articles
-  are marked read, or the database is cleaned.
-- The window shows one page at a time, after Instapaper: the list, the sources or the article in a
-  centred column. The reader toolbar slides away while you read down and returns when you scroll up.
-- A spinner while the widget moves from the popup to its window.
-- Keyboard shortcuts open in their own window from F1 or the **!** button in Settings; the list
-  left the Settings page.
-- The reader covers a new article with a spinner until its layout settles, then scrolls to the
-  saved position; scrolling is blocked meanwhile.
+- *Settings → Storage* shows the database and image cache sizes, and removes old read articles and
+  unused images. Removed articles do not return on refresh.
+- *Delete All Feeds…* in *Settings → Storage*, with an OPML export offered first.
+- OPML import from the follow sheet.
+- A busy dialog while feeds are added, deleted, moved or imported, articles are marked read, or the
+  database is cleaned.
+- API: `progress` on `POST /api/item`, `POST /api/clean`, `GET /api/storage` and
+  `POST /api/feeds/delete-all`.
 
 ### Changed
 
-- New look, after the KDE Human Interface Guidelines. The list header is a Kirigami toolbar with
-  Refresh, Mark All as Read and Add Feed beside the source button, then Open in Window and Settings,
-  and a search field under it. Rows use the theme's solid selection colour and the rating icons.
-  A wide popup shows list and reader side by side, and from 56 grid units a source
-  sidebar. The reader toolbar labels its buttons when there is room. Settings follows System
-  Settings with headings and check boxes. Confirmations are KDE prompt dialogs and the Undo notice
-  is an inline message.
+- New look after the KDE Human Interface Guidelines, in the colours of the Plasma theme.
+- The header shows every action as a button: Refresh, Mark All as Read, Add Feed, Open in Window and
+  Settings.
+- A wide popup shows the list and the reader side by side, and adds a source sidebar when it is
+  wider still.
+- Settings follows System Settings. Backend, bulk import and OPML controls sit behind *Show Advanced
+  Settings*.
+- A spinner covers a new article until its layout settles, so the text no longer jumps.
+- Feeds refresh in parallel, and an OPML import follows feeds in parallel.
+- Adding a feed downloads it once instead of two or three times.
+- The backend deletes cached images that nothing uses after seven days.
+
+### Fixed
+
+- Closing a widget instance no longer stops a backend that another instance started.
+- The widget follows a moved backend port at once.
+- A backend that hangs is detected and restarted instead of freezing the widget.
+- Starred articles stay when a feed exceeds its item limit.
+- Undo after "mark everything read" restores only the items that the sweep changed.
+- "Mark everything read" during a search changes only the matching items.
+- A corrupt reply, or a feed removed during its refresh, no longer blocks every later refresh.
+- Background refresh keeps its interval after a suspend.
+- Scrolling no longer skips unread items after some were read.
+- Items without a date get their arrival time instead of vanishing from a full feed.
+- Atom feeds with XHTML content show their text.
+- A slow article no longer replaces the one opened after it.
+- A malformed OPML file reports an error the widget can show.
+- The popup stays open while a file dialog is open.
+- The spinner stops after a failed feed add or OPML import, and the follow sheet shows why a feed
+  failed its check.
+- Site icons that Qt cannot draw as SVG use the site's raster icon or a theme icon.
+- `install.sh`, `uninstall.sh` and `dev-reload.sh` reach the host from a container that has its own
+  `kpackagetool6` or a stub `distrobox-host-exec`.
+
+## 1.10.0
 
 ### Added
 

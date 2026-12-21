@@ -15,8 +15,9 @@ Plasmoid ID: `io.github.infidel.newscurator`
 
 ## Features
 
-- Scope menu with folders, single feeds and the smart views Unread, Starred and All.
-- Article list with unread counts, stars, source icons and infinite scroll.
+- Sources page with folders, single feeds and the views Unread, Starred and All Items.
+- Article list with reading progress, stars, source icons and infinite scroll.
+- Window mode that shows one centred page at a time, and keyboard control throughout.
 - Reader view that renders extracted blocks (paragraphs, headings, lists, quotes, code, images)
   with QML instead of a WebView, so it follows Plasma colours, fonts and scaling.
 - Feed discovery: type `lwn.net` or `blog.example.org` and pick from the feeds the page declares.
@@ -121,8 +122,8 @@ front. News Curator has no application menu entry.
 
 | Action | | 
 | --- | --- | 
-| Widget Mode List | ![News Curator running as a widget with the article list](docs/images/widget-mode.png) |
-| Widget Mode Read | ![News Curator running as a widget with the article read](docs/images/widget-read.png) |
+| Widget Mode List | ![News Curator as a widget: the article list and the Sources page](docs/images/widget-mode.png) |
+| Widget Mode Read | ![News Curator as a widget: the reader and Settings](docs/images/widget-read.png) |
 | Window Mode List | ![News Curator running as a window with the article list](docs/images/window-mode.png) |
 | Window Mode Read | ![News Curator running as a window with the article read](docs/images/window-read.png) |
 
