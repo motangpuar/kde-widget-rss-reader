@@ -65,6 +65,7 @@ Item {
     }
 
     signal closed()
+    signal keyboardHelpRequested()
     signal backendSettingsChanged(string mode, int port, string path)
     // "restart" | "stop": the widget owns the daemon's lifetime, so the sheet only asks.
     signal backendActionRequested(string action)
@@ -98,29 +99,9 @@ Item {
 
     readonly property int gutter: Kirigami.Units.gridUnit
 
-    // Plasma's default checkmark is drawn from the desktop theme and does not always show a
-    // visible change here, so the indicator is drawn with two Breeze symbolic icons instead: the
-    // box is always visible and the checkmark appears while the box is ticked.
-    // A setting that is on or off is a switch at the end of its row, as in System Settings.
-    component ToggleBox: RowLayout {
-        id: box
-        property alias text: label.text
-        property alias checked: toggle.checked
-        signal toggled()
+    // KDE settings pages use a check box with its label beside it.
+    component ToggleBox: PlasmaComponents3.CheckBox {
         Layout.fillWidth: true
-        spacing: Kirigami.Units.smallSpacing
-        Text {
-            id: label
-            Layout.fillWidth: true
-            color: Kirigami.Theme.textColor
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
-            wrapMode: Text.WordWrap
-        }
-        PlasmaComponents3.Switch {
-            id: toggle
-            Accessible.name: label.text
-            onToggled: box.toggled()
-        }
     }
 
 
@@ -208,10 +189,74 @@ Item {
     onVisibleChanged: {
         if (visible) {
             closeButton.forceActiveFocus()
+            loadStorage()
         } else {
             editingId = 0
             feedStatus = ""
+            confirmClean = false
+            confirmDeleteAll = false
+            cleanStatus = ""
         }
+    }
+
+    property bool showAdvanced: false
+    property var storage: ({})
+    property bool cleaning: false
+    property bool confirmClean: false
+    property bool confirmDeleteAll: false
+    property string cleanStatus: ""
+    signal databaseCleaned()
+
+    function formatBytes(n) {
+        if (n >= 1073741824)
+            return i18n("%1 GB", (n / 1073741824).toFixed(1))
+        if (n >= 1048576)
+            return i18n("%1 MB", (n / 1048576).toFixed(1))
+        return i18n("%1 KB", Math.max(1, Math.round(n / 1024)))
+    }
+
+    function loadStorage() {
+        Api.request("GET", "/api/storage", null, function (status, data) {
+            if (status === 200 && data)
+                sheet.storage = data
+        })
+    }
+
+    function deleteAllFeeds() {
+        confirmDeleteAll = false
+        cleaning = true
+        cleanStatus = ""
+        Api.request("POST", "/api/feeds/delete-all", { "confirm": true }, function (status, data) {
+            sheet.cleaning = false
+            if (status !== 200 || !data || data.error) {
+                sheet.cleanStatus = (data && data.error) ? data.error : i18n("Could not delete the feeds.")
+                return
+            }
+            sheet.storage = data.storage || sheet.storage
+            sheet.cleanStatus = i18n("Deleted %1 feeds with their articles. The database went from %2 to %3.",
+                                     data.removed, sheet.formatBytes(data.before),
+                                     sheet.formatBytes(sheet.storage.db_bytes || 0))
+            sheet.subscriptionsChanged()
+            sheet.databaseCleaned()
+        })
+    }
+
+    function cleanDatabase(days) {
+        confirmClean = false
+        cleaning = true
+        cleanStatus = ""
+        Api.request("POST", "/api/clean", { "days": days }, function (status, data) {
+            sheet.cleaning = false
+            if (status !== 200 || !data || data.error) {
+                sheet.cleanStatus = (data && data.error) ? data.error : i18n("Could not clean the database.")
+                return
+            }
+            sheet.storage = data.storage || sheet.storage
+            sheet.cleanStatus = i18n("Removed %1 articles and %2 images. The database went from %3 to %4.",
+                                     data.removed, data.images, sheet.formatBytes(data.before),
+                                     sheet.formatBytes(sheet.storage.db_bytes || 0))
+            sheet.databaseCleaned()
+        })
     }
 
     function addressLines() {
@@ -379,10 +424,8 @@ Item {
         onAccepted: sheet.exportToFile(selectedFile)
     }
 
-    // ------------------------------------------------------------ section shell
-    // One rounded card per topic so the start and the end of every section is visible.
-    // One group per topic, as in iOS and macOS Settings: the name above a rounded card, the
-    // explanation under it in small grey text.
+    // A System Settings group: a level 3 heading, a grey line of explanation, the controls under
+    // them on the window background, no card.
     component Section: ColumnLayout {
         id: section
         property string title: ""
@@ -394,39 +437,28 @@ Item {
         Layout.fillWidth: true
         spacing: Kirigami.Units.smallSpacing
 
-        Text {
-            Layout.leftMargin: Kirigami.Units.gridUnit * 0.6
+        Kirigami.Separator {
+            Layout.fillWidth: true
+            Layout.bottomMargin: Kirigami.Units.largeSpacing
+        }
+        Kirigami.Heading {
+            Layout.fillWidth: true
+            level: 3
             text: section.title
-            color: Kirigami.Theme.disabledTextColor
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-            font.weight: Font.DemiBold
         }
-        Rectangle {
+        PlasmaComponents3.Label {
             Layout.fillWidth: true
-            implicitHeight: sectionColumn.implicitHeight + Kirigami.Units.gridUnit * 1.1
-            radius: Kirigami.Units.smallSpacing * 2.5
-            color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                           Kirigami.Theme.textColor.b, 0.045)
-
-            ColumnLayout {
-                id: sectionColumn
-                anchors.fill: parent
-                anchors.leftMargin: Kirigami.Units.gridUnit * 0.75
-                anchors.rightMargin: Kirigami.Units.gridUnit * 0.6
-                anchors.topMargin: Kirigami.Units.gridUnit * 0.55
-                anchors.bottomMargin: Kirigami.Units.gridUnit * 0.55
-                spacing: Kirigami.Units.smallSpacing * 1.5
-            }
-        }
-        Text {
-            Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.gridUnit * 0.6
-            Layout.rightMargin: Kirigami.Units.gridUnit * 0.6
             visible: section.summary.length > 0
             text: section.summary.charAt(0).toUpperCase() + section.summary.slice(1) + "."
-            color: Kirigami.Theme.disabledTextColor
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
+            opacity: 0.7
             wrapMode: Text.WordWrap
+        }
+        ColumnLayout {
+            id: sectionColumn
+            Layout.fillWidth: true
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            spacing: Kirigami.Units.smallSpacing
         }
     }
 
@@ -441,7 +473,7 @@ Item {
     }
 
     // In a narrow popup Settings takes the whole pane, like a pushed page; in a window it is a
-    // centred sheet with a shadow instead of a frame.
+    // centred dialog.
     readonly property bool fullPane: width < Kirigami.Units.gridUnit * 30
 
     Kirigami.ShadowedRectangle {
@@ -449,11 +481,14 @@ Item {
         anchors.centerIn: parent
         width: sheet.fullPane ? parent.width : Math.min(parent.width - sheet.gutter * 2, sheet.gutter * 34)
         height: sheet.fullPane ? parent.height : Math.min(parent.height - sheet.gutter * 2, sheet.gutter * 42)
-        radius: sheet.fullPane ? 0 : Kirigami.Units.smallSpacing * 3
+        radius: sheet.fullPane ? 0 : Kirigami.Units.cornerRadius
         color: Kirigami.Theme.backgroundColor
-        shadow.size: sheet.fullPane ? 0 : Kirigami.Units.gridUnit * 1.5
-        shadow.yOffset: 4
-        shadow.color: Qt.rgba(0, 0, 0, 0.3)
+        border.width: sheet.fullPane ? 0 : 1
+        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                              Kirigami.Theme.textColor.b, 0.2)
+        shadow.size: sheet.fullPane ? 0 : Kirigami.Units.gridUnit
+        shadow.yOffset: 2
+        shadow.color: Qt.rgba(0, 0, 0, 0.25)
         clip: true
 
         ColumnLayout {
@@ -461,38 +496,42 @@ Item {
             anchors.margins: sheet.gutter * 0.75
             spacing: Kirigami.Units.smallSpacing
 
-            // Title in the middle, Done at the trailing edge, as every Apple sheet does.
-            Item {
+            // Dialog header as KDE writes it: title at the start, Close at the end.
+            RowLayout {
                 Layout.fillWidth: true
-                implicitHeight: closeButton.implicitHeight
-                Text {
-                    anchors.centerIn: parent
+                spacing: Kirigami.Units.smallSpacing
+                Kirigami.Icon {
+                    source: "configure"
+                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                    implicitHeight: implicitWidth
+                }
+                Kirigami.Heading {
+                    Layout.fillWidth: true
+                    level: 2
                     text: i18n("Settings")
-                    color: Kirigami.Theme.textColor
-                    font.weight: Font.Bold
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.9)
+                    elide: Text.ElideRight
                     Accessible.role: Accessible.Heading
                     Accessible.name: text
                 }
+                // The key list opens in its own window.
                 PlasmaComponents3.ToolButton {
-                    id: closeButton
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: i18n("Done")
-                    onClicked: sheet.closed()
-                    contentItem: Text {
-                        text: closeButton.text
-                        color: {
-                            var c = Kirigami.Theme.highlightColor
-                            var f = Kirigami.Theme.textColor
-                            var light = (0.2126 * f.r + 0.7152 * f.g + 0.0722 * f.b) < 0.5
-                            return light ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
-                        }
-                        font.weight: Font.DemiBold
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
+                    text: i18n("Keyboard shortcuts")
+                    display: AbstractButton.TextOnly
+                    onClicked: sheet.keyboardHelpRequested()
+                    PlasmaComponents3.ToolTip { text: i18n("Keyboard shortcuts (F1)") }
+                    contentItem: PlasmaComponents3.Label {
+                        text: "!"
+                        font.weight: Font.Bold
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
+                }
+                PlasmaComponents3.Button {
+                    id: closeButton
+                    text: i18n("Close")
+                    icon.name: "window-close"
+                    onClicked: sheet.closed()
                 }
             }
 
@@ -841,8 +880,246 @@ Item {
                         }
                     }
 
+                    // ------------------------------------------------------- storage
+                    Section {
+                        title: i18n("Storage")
+                        summary: i18n("articles and images kept on this computer")
+
+                        PlasmaComponents3.Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: sheet.storage.db_bytes === undefined
+                                  ? i18n("Measuring…")
+                                  : i18n("Database %1, cached images %2. %3 read articles without a star.",
+                                         sheet.formatBytes(sheet.storage.db_bytes),
+                                         sheet.formatBytes(sheet.storage.images_bytes || 0),
+                                         sheet.storage.read_items || 0)
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+                            PlasmaComponents3.Label { text: i18n("Remove read articles older than") }
+                            PlasmaComponents3.ComboBox {
+                                id: cleanAge
+                                Accessible.name: i18n("Remove read articles older than")
+                                textRole: "label"
+                                valueRole: "days"
+                                model: [
+                                    { "label": i18n("1 week"), "days": 7 },
+                                    { "label": i18n("1 month"), "days": 30 },
+                                    { "label": i18n("3 months"), "days": 90 },
+                                    { "label": i18n("any age"), "days": 0 }
+                                ]
+                                currentIndex: 1
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+                            visible: !sheet.confirmClean
+                            PlasmaComponents3.Button {
+                                text: i18n("Clean Up Database…")
+                                icon.name: "edit-clear-history"
+                                enabled: sheet.backendUp && !sheet.cleaning
+                                onClicked: sheet.confirmClean = true
+                            }
+                            PlasmaComponents3.BusyIndicator {
+                                visible: sheet.cleaning
+                                running: visible
+                                implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                                implicitHeight: implicitWidth
+                            }
+                        }
+
+                        // Asks once, in place: the removal cannot be undone.
+                        Kirigami.InlineMessage {
+                            Layout.fillWidth: true
+                            visible: sheet.confirmClean
+                            type: Kirigami.MessageType.Warning
+                            text: i18n("Remove read articles older than %1? Starred articles stay. This cannot be undone.",
+                                       cleanAge.currentText)
+                            actions: [
+                                Kirigami.Action {
+                                    text: i18n("Clean Up")
+                                    icon.name: "edit-clear-history"
+                                    onTriggered: sheet.cleanDatabase(cleanAge.currentValue)
+                                },
+                                Kirigami.Action {
+                                    text: i18n("Cancel")
+                                    icon.name: "dialog-cancel"
+                                    onTriggered: sheet.confirmClean = false
+                                }
+                            ]
+                        }
+
+                        // Starting over: every feed and article goes, the reading settings stay.
+                        PlasmaComponents3.Button {
+                            visible: !sheet.confirmDeleteAll
+                            text: i18n("Delete All Feeds…")
+                            icon.name: "edit-delete"
+                            enabled: sheet.backendUp && !sheet.cleaning && sheet.feeds.length > 0
+                            onClicked: sheet.confirmDeleteAll = true
+                        }
+                        Kirigami.InlineMessage {
+                            Layout.fillWidth: true
+                            visible: sheet.confirmDeleteAll
+                            type: Kirigami.MessageType.Error
+                            text: i18np("Delete %1 feed and every article, starred ones too? This cannot be undone.",
+                                        "Delete all %1 feeds and every article, starred ones too? This cannot be undone.",
+                                        sheet.feeds.length)
+                            actions: [
+                                Kirigami.Action {
+                                    text: i18n("Delete All")
+                                    icon.name: "edit-delete"
+                                    onTriggered: sheet.deleteAllFeeds()
+                                },
+                                Kirigami.Action {
+                                    text: i18n("Export First…")
+                                    icon.name: "document-export"
+                                    onTriggered: exportDialog.open()
+                                },
+                                Kirigami.Action {
+                                    text: i18n("Cancel")
+                                    icon.name: "dialog-cancel"
+                                    onTriggered: sheet.confirmDeleteAll = false
+                                }
+                            ]
+                        }
+
+                        PlasmaComponents3.Label {
+                            Layout.fillWidth: true
+                            visible: sheet.cleanStatus.length > 0
+                            text: sheet.cleanStatus
+                            opacity: 0.7
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    // ------------------------------------------------------- updates
+                    // KCM form conventions: label on the left, control on the right, descriptions in
+                    // disabled colour underneath. A boolean is a Switch, not a checkbox in a row of
+                    // buttons, so the state is readable without reading the text twice.
+                    Section {
+                        title: i18n("Updates")
+                        summary: i18n("checks daily, installs nothing")
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+                            Text {
+                                Layout.fillWidth: true
+                                text: i18n("Check for new versions")
+                                color: Kirigami.Theme.textColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                            }
+                            PlasmaComponents3.Switch {
+                                Accessible.name: i18n("Check for new versions")
+                                checked: sheet.updateCheckEnabled
+                                enabled: true
+                                onToggled: sheet.updateCheckToggled(checked)
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: i18n("One request per day to GitHub. The widget never downloads "
+                                       + "or installs anything — it links to the release page.")
+                            color: Kirigami.Theme.disabledTextColor
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+                            Text {
+                                Layout.fillWidth: true
+                                text: i18n("Installed version")
+                                color: Kirigami.Theme.textColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                            }
+                            Text {
+                                text: sheet.installedVersion
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: sheet.updateVersion.length > 0
+                            spacing: Kirigami.Units.smallSpacing
+                            Kirigami.Icon {
+                                source: "cloud-download"
+                                implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.85)
+                                implicitHeight: implicitWidth
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: i18n("Version %1 is available", sheet.updateVersion)
+                                color: Kirigami.Theme.textColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                            }
+                            PlasmaComponents3.Button {
+                                text: i18n("Details…")
+                                onClicked: sheet.updateDetailsRequested()
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: sheet.skippedVersion.length > 0
+                            spacing: Kirigami.Units.smallSpacing
+                            Text {
+                                Layout.fillWidth: true
+                                text: i18n("Skipping version %1", sheet.skippedVersion)
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                            }
+                            PlasmaComponents3.Button {
+                                text: i18n("Reset")
+                                onClicked: sheet.updateSkipCleared()
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            PlasmaComponents3.BusyIndicator {
+                                visible: sheet.updateChecking
+                                running: visible
+                                implicitWidth: Kirigami.Units.gridUnit * 1.3
+                                implicitHeight: implicitWidth
+                            }
+                            PlasmaComponents3.Button {
+                                text: i18n("Check now")
+                                icon.name: "view-refresh"
+                                enabled: sheet.updateCheckEnabled && !sheet.updateChecking
+                                onClicked: sheet.updateCheckRequested()
+                            }
+                        }
+                    }
+
+                    // ----------------------------------------------------- advanced
+                    // Bulk import and the backend controls are rarely needed: they wait behind
+                    // one button, as System Settings keeps its less used pages.
+                    Kirigami.Separator { Layout.fillWidth: true }
+                    PlasmaComponents3.Button {
+                        id: advancedButton
+                        Layout.alignment: Qt.AlignLeft
+                        text: sheet.showAdvanced ? i18n("Hide Advanced Settings")
+                                                 : i18n("Show Advanced Settings")
+                        icon.name: sheet.showAdvanced ? "arrow-up" : "arrow-down"
+                        flat: true
+                        Accessible.description: i18n("Bulk import, export and the local backend")
+                        onClicked: sheet.showAdvanced = !sheet.showAdvanced
+                    }
+
                     // ---------------------------------------------------- add feeds
                     Section {
+                        visible: sheet.showAdvanced
                         title: i18n("Add feeds")
                         summary: i18n("check addresses before following")
 
@@ -1005,6 +1282,7 @@ Item {
 
                     // ------------------------------------------------------ backend
                     Section {
+                        visible: sheet.showAdvanced
                         title: i18n("Backend")
                         summary: i18n("local service on this machine")
 
@@ -1169,154 +1447,6 @@ Item {
                             color: Kirigami.Theme.disabledTextColor
                             font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
                             wrapMode: Text.WordWrap
-                        }
-                    }
-
-                    // ------------------------------------------------------ keyboard
-                    Section {
-                        title: i18n("Keyboard")
-
-                        Repeater {
-                            model: [
-                                [i18n("Up, Down or K, J"), i18n("move in the list")],
-                                [i18n("Enter"), i18n("open the article")],
-                                [i18n("Right, Left or J, K"), i18n("next or previous article, in the reader")],
-                                [i18n("Space, Shift+Space"), i18n("scroll a page, in the reader")],
-                                [i18n("+ and -"), i18n("text size, in the reader")],
-                                [i18n("S"), i18n("star")],
-                                [i18n("M"), i18n("mark read or unread, in the list")],
-                                [i18n("B"), i18n("open in the browser")],
-                                [i18n("/ or Ctrl+F"), i18n("search")],
-                                [i18n("R or F5"), i18n("refresh")],
-                                [i18n("Shift+A"), i18n("mark everything here read")],
-                                [i18n("Ctrl+Z"), i18n("undo it, while the notice shows")],
-                                [i18n("Ctrl+N"), i18n("add a feed")],
-                                [i18n("Ctrl+,"), i18n("settings")],
-                                [i18n("Esc"), i18n("go back or close")]
-                            ]
-                            delegate: RowLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                spacing: Kirigami.Units.smallSpacing
-                                Text {
-                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 9
-                                    text: modelData[0]
-                                    color: Kirigami.Theme.textColor
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData[1]
-                                    color: Kirigami.Theme.disabledTextColor
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-                        }
-                    }
-
-                    // ------------------------------------------------------- updates
-                    // KCM form conventions: label on the left, control on the right, descriptions in
-                    // disabled colour underneath. A boolean is a Switch, not a checkbox in a row of
-                    // buttons, so the state is readable without reading the text twice.
-                    Section {
-                        title: i18n("Updates")
-                        summary: i18n("checks daily, installs nothing")
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            Text {
-                                Layout.fillWidth: true
-                                text: i18n("Check for new versions")
-                                color: Kirigami.Theme.textColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                            }
-                            PlasmaComponents3.Switch {
-                                Accessible.name: i18n("Check for new versions")
-                                checked: sheet.updateCheckEnabled
-                                enabled: true
-                                onToggled: sheet.updateCheckToggled(checked)
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: i18n("One request per day to GitHub. The widget never downloads "
-                                       + "or installs anything — it links to the release page.")
-                            color: Kirigami.Theme.disabledTextColor
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
-                            wrapMode: Text.WordWrap
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            Text {
-                                Layout.fillWidth: true
-                                text: i18n("Installed version")
-                                color: Kirigami.Theme.textColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                            }
-                            Text {
-                                text: sheet.installedVersion
-                                color: Kirigami.Theme.disabledTextColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: sheet.updateVersion.length > 0
-                            spacing: Kirigami.Units.smallSpacing
-                            Kirigami.Icon {
-                                source: "cloud-download"
-                                implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.85)
-                                implicitHeight: implicitWidth
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: i18n("Version %1 is available", sheet.updateVersion)
-                                color: Kirigami.Theme.textColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                            }
-                            PlasmaComponents3.Button {
-                                text: i18n("Details…")
-                                onClicked: sheet.updateDetailsRequested()
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: sheet.skippedVersion.length > 0
-                            spacing: Kirigami.Units.smallSpacing
-                            Text {
-                                Layout.fillWidth: true
-                                text: i18n("Skipping version %1", sheet.skippedVersion)
-                                color: Kirigami.Theme.disabledTextColor
-                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                            }
-                            PlasmaComponents3.Button {
-                                text: i18n("Reset")
-                                onClicked: sheet.updateSkipCleared()
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Item { Layout.fillWidth: true }
-                            PlasmaComponents3.BusyIndicator {
-                                visible: sheet.updateChecking
-                                running: visible
-                                implicitWidth: Kirigami.Units.gridUnit * 1.3
-                                implicitHeight: implicitWidth
-                            }
-                            PlasmaComponents3.Button {
-                                text: i18n("Check now")
-                                icon.name: "view-refresh"
-                                enabled: sheet.updateCheckEnabled && !sheet.updateChecking
-                                onClicked: sheet.updateCheckRequested()
-                            }
                         }
                     }
                 }

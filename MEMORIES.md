@@ -167,6 +167,14 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
    menu.
 
 ## Chronological History
+- 2026-12-21: on `feat/kde-design`: `Aa` panel, Sources page, busy dialog, Delete All Feeds, F1 key
+  window, single-page window with a spinner. An asynchronous Loader for the window took 8 s, a plain
+  one 0.75 s. Offscreen tests miss GPU, theme and timing faults: check with QT_QPA_PLATFORM=wayland.
+- 2026-12-21: on `feat/kde-design`: reading progress (DB column, API, list bar, resume), Storage
+  cleanup with `dropped` tombstones, Advanced fold in Settings, sources drawer, reader toolbar with
+  size, theme swatches and window, render spinner. Gate: 83 backend, 17 QML tests.
+- 2026-12-21: KDE HIG variant on `feat/kde-design` (from `feat/apple-design` b4db639) for side-by-side
+  comparison: ActionToolBar header, Breeze selection, InlineMessage notice, System Settings sections.
 - 2026-12-21: Apple-style redesign on `feat/apple-design`: header, rows, split panes and sidebar,
   reader toolbar, grouped Settings, alert, capsule notice, empty states. Screenshots from a
   qmltestrunner harness with a scratch DB copy; not yet seen on the live desktop.

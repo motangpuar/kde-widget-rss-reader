@@ -136,8 +136,18 @@ PlasmoidItem {
                                          : (serifPref ? "Noto Serif" : "Noto Sans")
     readonly property int readerPadding: prefs.reader_padding || 100
 
+    // Writes in flight that change many rows (Api.busyRoutes); the views show the busy dialog.
+    property int busyCount: 0
+    property string busyKind: ""
+    readonly property var busyHandler: function (kind, delta) {
+        if (delta > 0)
+            root.busyKind = kind
+        root.busyCount = Math.max(0, root.busyCount + delta)
+    }
+
     // ------------------------------------------------------------------ wiring
     Component.onCompleted: {
+        Api.addBusyHandler(busyHandler)
         if (channelPort > 0) {
             Api.setPort(channelPort)
             loadState()
@@ -156,6 +166,7 @@ PlasmoidItem {
     // adopts the running daemon, and stopping that on exit used to take the
     // panel widget offline until its supervisor noticed.
     Component.onDestruction: {
+        Api.removeBusyHandler(busyHandler)
         if (backendLauncher.startedHere)
             backendLauncher.stop()
     }
@@ -329,6 +340,7 @@ PlasmoidItem {
     // read the same properties, so nothing has to be handed over, probed or kept in step.
     property var newsWindow: null
     readonly property bool windowOpen: newsWindow !== null
+    readonly property bool windowLoading: newsWindow !== null && !newsWindow.ready
     readonly property var config: Plasmoid.configuration
 
     // The widget's keyboard shortcut (Configure → Keyboard Shortcuts) opens the window, or closes it
@@ -380,6 +392,20 @@ PlasmoidItem {
             newsWindow.show()
         newsWindow.raise()
         newsWindow.requestActivate()
+    }
+
+    // The shortcut list, one window per applet, made on first use.
+    property var keyboardWindow: null
+    Component {
+        id: keyboardComponent
+        KeyboardHelp {}
+    }
+    function showKeyboardHelp() {
+        if (!keyboardWindow)
+            keyboardWindow = keyboardComponent.createObject(root)
+        keyboardWindow.show()
+        keyboardWindow.raise()
+        keyboardWindow.requestActivate()
     }
 
     function closeWindow() {
@@ -827,6 +853,23 @@ PlasmoidItem {
         return null
     }
 
+    // How far the reader got in an article, 0 to 100. The list row shows it; the reader
+    // returns to it on the next open.
+    function saveProgress(id, percent) {
+        var copy = items.slice()
+        for (var i = 0; i < copy.length; ++i) {
+            if (copy[i].id === id && (copy[i].progress | 0) < percent) {
+                copy[i].progress = percent
+                items = copy
+                break
+            }
+        }
+        Api.request("POST", "/api/item", { "id": id, "progress": percent }, function (status) {
+            if (status === 0)
+                fail(status)
+        })
+    }
+
     function markLocalRead(id) {
         var copy = items.slice()
         for (var i = 0; i < copy.length; ++i) {
@@ -1217,8 +1260,16 @@ PlasmoidItem {
             visible: root.windowOpen
             spacing: Kirigami.Units.smallSpacing
 
+            PlasmaComponents3.BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                visible: root.windowLoading
+                running: visible
+                implicitWidth: Kirigami.Units.iconSizes.large
+                implicitHeight: implicitWidth
+            }
             Kirigami.Icon {
                 Layout.alignment: Qt.AlignHCenter
+                visible: !root.windowLoading
                 source: "window-new"
                 implicitWidth: Kirigami.Units.iconSizes.huge
                 implicitHeight: implicitWidth
@@ -1229,9 +1280,11 @@ PlasmoidItem {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 color: Kirigami.Theme.textColor
-                text: i18n("News Curator is open in a window.")
+                text: root.windowLoading ? i18n("Opening the window…")
+                                         : i18n("News Curator is open in a window.")
             }
             RowLayout {
+                visible: !root.windowLoading
                 Layout.alignment: Qt.AlignHCenter
                 spacing: Kirigami.Units.smallSpacing
 

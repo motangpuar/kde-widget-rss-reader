@@ -21,14 +21,6 @@ Item {
     signal confirmed()
     signal cancelled()
 
-    // Derived like the list accent, so a pale theme highlight still reads as a button colour.
-    readonly property color accent: {
-        var c = Kirigami.Theme.highlightColor
-        var f = Kirigami.Theme.textColor
-        var light = (0.2126 * f.r + 0.7152 * f.g + 0.0722 * f.b) < 0.5
-        return light ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
-    }
-
     Rectangle {
         anchors.fill: parent
         color: "black"
@@ -39,80 +31,73 @@ Item {
         }
     }
 
-    // An alert as on macOS: icon, centred title and message, two equal buttons below.
+    // A KDE prompt dialog: icon beside the title and message, buttons at the bottom right with
+    // the affirmative one first.
     Kirigami.ShadowedRectangle {
         anchors.centerIn: parent
-        width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 17)
-        height: body.implicitHeight + Kirigami.Units.gridUnit * 2
-        radius: Kirigami.Units.smallSpacing * 3
+        width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 20)
+        height: body.implicitHeight + Kirigami.Units.largeSpacing * 4
+        radius: Kirigami.Units.cornerRadius
         color: Kirigami.Theme.backgroundColor
-        shadow.size: Kirigami.Units.gridUnit * 1.5
-        shadow.yOffset: 4
-        shadow.color: Qt.rgba(0, 0, 0, 0.3)
+        border.width: 1
+        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                              Kirigami.Theme.textColor.b, 0.2)
+        shadow.size: Kirigami.Units.gridUnit
+        shadow.yOffset: 2
+        shadow.color: Qt.rgba(0, 0, 0, 0.25)
 
         ColumnLayout {
             id: body
             anchors.fill: parent
-            anchors.margins: Kirigami.Units.gridUnit
-            spacing: Kirigami.Units.smallSpacing * 1.5
-
-            Kirigami.Icon {
-                Layout.alignment: Qt.AlignHCenter
-                source: sheet.confirmIcon
-                implicitWidth: Kirigami.Units.iconSizes.large
-                implicitHeight: implicitWidth
-            }
-            Text {
-                Layout.fillWidth: true
-                text: sheet.title
-                color: Kirigami.Theme.textColor
-                font.weight: Font.Bold
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.85)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                Layout.fillWidth: true
-                text: sheet.message
-                color: Kirigami.Theme.textColor
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                Layout.fillWidth: true
-                visible: sheet.detail.length > 0
-                text: sheet.detail
-                color: Kirigami.Theme.disabledTextColor
-                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-            }
+            anchors.margins: Kirigami.Units.largeSpacing * 2
+            spacing: Kirigami.Units.largeSpacing
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: Kirigami.Units.smallSpacing
-                spacing: Kirigami.Units.smallSpacing
-                uniformCellSizes: true
-                PlasmaComponents3.Button {
-                    Layout.fillWidth: true
-                    text: i18n("Cancel")
-                    onClicked: sheet.cancelled()
+                spacing: Kirigami.Units.largeSpacing
+                Kirigami.Icon {
+                    Layout.alignment: Qt.AlignTop
+                    source: sheet.confirmIcon
+                    implicitWidth: Kirigami.Units.iconSizes.medium
+                    implicitHeight: implicitWidth
                 }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    Kirigami.Heading {
+                        Layout.fillWidth: true
+                        level: 3
+                        text: sheet.title
+                        wrapMode: Text.WordWrap
+                    }
+                    PlasmaComponents3.Label {
+                        Layout.fillWidth: true
+                        text: sheet.message
+                        wrapMode: Text.WordWrap
+                    }
+                    PlasmaComponents3.Label {
+                        Layout.fillWidth: true
+                        visible: sheet.detail.length > 0
+                        text: sheet.detail
+                        opacity: 0.7
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Kirigami.Units.smallSpacing
                 PlasmaComponents3.Button {
                     id: confirmButton
-                    Layout.fillWidth: true
                     text: sheet.confirmLabel
+                    icon.name: sheet.confirmIcon
                     onClicked: sheet.confirmed()
-                    contentItem: Text {
-                        text: confirmButton.text
-                        color: sheet.accent
-                        font.weight: Font.DemiBold
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                    }
+                }
+                PlasmaComponents3.Button {
+                    text: i18n("Cancel")
+                    icon.name: "dialog-cancel"
+                    onClicked: sheet.cancelled()
                 }
             }
         }

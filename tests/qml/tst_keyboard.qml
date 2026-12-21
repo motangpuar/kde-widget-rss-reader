@@ -97,8 +97,20 @@ Item {
             var blocks = []
             for (var i = 0; i < 60; ++i)
                 blocks.push({ "type": "paragraph", "runs": [{ "text": "Paragraph " + i + " & more", "b": true }] })
-            article = { "id": id, "title": "Article " + id, "starred": 0, "url": "", "blocks": blocks }
+            article = { "id": id, "title": "Article " + id, "starred": 0, "url": "", "blocks": blocks,
+                        "progress": savedProgress[id] || 0 }
             readerOpen = true
+        }
+        property var savedProgress: ({})
+        property int busyCount: 0
+        property string busyKind: ""
+        function showNotice(text) { notice = text }
+        function closeWindow() { log("closeWindow") }
+        function showKeyboardHelp() { log("keys") }
+        function saveProgress(id, percent) {
+            var next = Object.assign({}, savedProgress)
+            next[id] = percent
+            savedProgress = next
         }
         function openAdjacent(step) { log("adjacent", step) }
         function toggleStar(id, starred) { log("star", id) }
@@ -116,8 +128,9 @@ Item {
         id: host
         anchors.fill: parent
         focus: true
-        sourceComponent: Widget.MainView { applet: applet_ }
+        sourceComponent: Widget.MainView { applet: applet_; windowed: host.windowed_ }
         property var applet_: applet
+        property bool windowed_: false
     }
 
     // Every accessible object below an item that matches.
@@ -129,6 +142,11 @@ Item {
         return found
     }
 
+    Component {
+        id: windowComponent
+        Widget.NewsWindow {}
+    }
+
     TestCase {
         name: "Keyboard"
         when: windowShown
@@ -136,10 +154,13 @@ Item {
         function init() {
             scene.width = 460
             host.active = false
+            host.windowed_ = false
             applet.confirmMarkAllOpen = applet.addFeedOpen = applet.settingsOpen = false
             applet.readerOpen = false
             applet.currentRow = 0
             applet.searchText = ""
+            applet.view = "unread"
+            applet.busyCount = 0
             var rows = []
             for (var i = 1; i <= 40; ++i)
                 rows.push({ "id": i, "feed_id": 1, "title": "Title " + i, "author": "Ann", "read": i % 2,
@@ -198,7 +219,9 @@ Item {
         function test_reader_keys_and_back() {
             press(Qt.Key_Return)
             verify(applet.readerOpen)
-            wait(50)
+            var reader = scene.collect(host.item, (i) => i.hasOwnProperty("rendering"), [])[0]
+            verify(reader.rendering, "a new article is covered while it lays out")
+            tryVerify(() => !reader.rendering, 3000)
             var flick = scene.collect(host.item, (i) => i.flickableDirection === Flickable.VerticalFlick
                                                         && i.visible, [])[0]
             press(Qt.Key_Space)
@@ -270,7 +293,7 @@ Item {
                 verify(y >= 0 && y + Math.min(item.height, 40) <= scene.height, item + " is out of view at " + y)
                 seen += 1
             } while (item !== first && seen < 80)
-            verify(seen > 10 && seen < 80, "visited " + seen)
+            verify(seen > 6 && seen < 80, "visited " + seen)
             press(Qt.Key_PageUp)
             press(Qt.Key_Escape)
             verify(!applet.settingsOpen)
@@ -314,16 +337,150 @@ Item {
             compare(applet.currentRow, 1)
         }
 
+        // The window shows a spinner while its view loads, then one page however wide it is.
+        function test_window_opens_behind_a_spinner() {
+            var win = windowComponent.createObject(scene, { "applet": applet, "width": 1200, "height": 700 })
+            verify(win)
+            verify(!win.ready, "the spinner shows first")
+            tryVerify(() => win.ready, 5000)
+            var view = scene.collect(win.contentItem, (i) => i.hasOwnProperty("panes"), [])[0]
+            compare(view.panes, 1)
+            verify(view.windowed)
+            win.destroy()
+        }
+
+        // Reading down hides the toolbar in a window, reading up brings it back.
+        function test_window_toolbar_slides_away() {
+            host.windowed_ = true
+            scene.width = 1200
+            wait(100)
+            press(Qt.Key_Return)
+            compare(applet.calls, ["open:1"])
+            var reader = scene.collect(host.item, (i) => i.hasOwnProperty("rendering"), [])[0]
+            tryVerify(() => !reader.rendering, 3000)
+            compare(Math.round(reader.width), 1198, "the article has the whole window")
+            verify(!reader.readingDown)
+            press(Qt.Key_Space)
+            verify(reader.readingDown)
+            press(Qt.Key_Space, Qt.ShiftModifier)
+            verify(!reader.readingDown)
+            press(Qt.Key_Escape)
+            verify(!applet.readerOpen)
+            press(Qt.Key_Down)
+            compare(applet.calls, ["open:1"], "moving in the list opens nothing")
+        }
+
+        // Settings is a button in the header, not the only entry of a menu.
+        function test_settings_button_and_done() {
+            var named = (n) => scene.collect(host.item, (i) => i.visible && i.icon !== undefined && i.text === n, [])[0]
+            var gear = named("Configure News Curator…")
+            verify(gear)
+            verify(gear.mapToItem(host.item, gear.width, 0).x <= host.item.width, "inside the popup")
+            mouseClick(gear)
+            verify(applet.settingsOpen)
+            applet.settingsOpen = false
+            var view = scene.collect(host.item, (i) => i.hasOwnProperty("sourcesOpen"), [])[0]
+            view.openSourcesDrawer()
+            wait(400)
+            mouseClick(scene.collect(host.item, (i) => i.objectName === "done-button", [])[0])
+            verify(!view.sourcesOpen)
+        }
+
         function test_sidebar_changes_the_source() {
             scene.width = 1200
             wait(100)
-            var lists = scene.collect(host.item, (i) => i.Accessible.name === "Sources"
+            var lists = scene.collect(host.item, (i) => i.Accessible.name === "Sources" && i.visible
                                                        && i.hasOwnProperty("keyNavigationEnabled"), [])
             compare(lists.length, 1)
             lists[0].forceActiveFocus()
             press(Qt.Key_Down)
             press(Qt.Key_Down)
             compare(applet.calls, ["smart:starred", "smart:all"])
+        }
+
+        // The narrow layout opens a drawer: arrows move without choosing, Enter chooses and closes.
+        function test_source_drawer() {
+            var button = scene.collect(host.item, (i) => i.objectName === "source-button", [])[0]
+            mouseClick(button)
+            var drawer = scene.collect(host.item, (i) => i.hasOwnProperty("sourcesOpen"), [])[0]
+            verify(drawer.sourcesOpen)
+            press(Qt.Key_Down)
+            press(Qt.Key_Down)
+            compare(applet.calls, [], "moving does not choose")
+            press(Qt.Key_Return)
+            compare(applet.calls, ["smart:all"])
+            verify(!drawer.sourcesOpen)
+            mouseClick(button)
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier)
+            press(Qt.Key_Escape)
+            verify(!drawer.sourcesOpen, "Esc closes the drawer")
+        }
+
+        // Scrolling saves the furthest point; the next open starts there.
+        function test_reading_progress_round_trip() {
+            press(Qt.Key_Return)
+            var reader = scene.collect(host.item, (i) => i.hasOwnProperty("rendering"), [])[0]
+            tryVerify(() => !reader.rendering, 3000)
+            press(Qt.Key_Space)
+            press(Qt.Key_Space)
+            tryVerify(() => (applet.savedProgress[1] || 0) > 0, 3000)
+            var saved = applet.savedProgress[1]
+            verify(saved < 100)
+            press(Qt.Key_Escape)
+            verify(!applet.readerOpen)
+            press(Qt.Key_Return)
+            tryVerify(() => !reader.rendering, 3000)
+            var flick = scene.collect(host.item, (i) => i.flickableDirection === Flickable.VerticalFlick
+                                                        && i.visible, [])[0]
+            fuzzyCompare(Math.round(100 * flick.contentY / (flick.contentHeight - flick.height)), saved, 2)
+        }
+
+        // F1 and the ! button in Settings open the key list.
+        function test_keyboard_help() {
+            press(Qt.Key_F1)
+            compare(applet.calls, ["keys"])
+            press(Qt.Key_Comma, Qt.ControlModifier)
+            var bang = scene.collect(host.item, (i) => i.text === "Keyboard shortcuts" && i.visible
+                                                       && i.hasOwnProperty("checkable"), [])[0]
+            mouseClick(bang)
+            compare(applet.calls, ["keys", "keys"])
+        }
+
+        // While a bulk write runs the view takes no keys and no clicks.
+        function test_busy_dialog_blocks_input() {
+            applet.busyKind = "clean"
+            applet.busyCount = 1
+            wait(50)
+            var view = scene.collect(host.item, (i) => i.hasOwnProperty("busyShown"), [])[0]
+            verify(view.busyShown)
+            press(Qt.Key_Down)
+            press(Qt.Key_Down)
+            press(Qt.Key_Return)
+            compare(applet.calls, [])
+            compare(applet.currentRow, 0)
+            applet.busyCount = 0
+            tryVerify(() => !view.busyShown, 1000)
+            press(Qt.Key_Down)
+            press(Qt.Key_Down)
+            compare(applet.currentRow, 1)
+        }
+
+        // Aa opens one panel with size, themes and fonts; Esc closes it and the reader keeps keys.
+        function test_text_panel() {
+            press(Qt.Key_Return)
+            var reader = scene.collect(host.item, (i) => i.hasOwnProperty("rendering"), [])[0]
+            tryVerify(() => !reader.rendering, 3000)
+            var aa = scene.collect(host.item, (i) => i.objectName === "look-button", [])[0]
+            mouseClick(aa)
+            tryVerify(() => aa.checked, 1000)
+            var larger = scene.collect(scene.Window.window.contentItem,
+                                       (i) => i.text === "Larger text" && i.visible, [])
+            verify(larger.length === 1, "the panel shows the size buttons")
+            mouseClick(larger[0])
+            compare(applet.calls, ["open:1", "pref:font_scale=110"])
+            press(Qt.Key_Escape)
+            tryVerify(() => !aa.checked, 1000)
+            verify(applet.readerOpen, "Esc closed only the panel")
         }
 
         function test_row_label() {

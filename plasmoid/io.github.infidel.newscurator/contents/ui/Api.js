@@ -18,6 +18,31 @@ var slowRoutes = {
     "/api/opml": 1800000
 }
 
+// Writes that change many rows. While one runs, every registered view shows the busy dialog, so
+// the user cannot act on rows that are about to change. The value names the operation.
+var busyRoutes = {
+    "/api/feeds": "add", "/api/feeds/bulk": "add", "/api/feeds/delete": "delete",
+    "/api/feeds/delete-all": "deleteAll", "/api/feeds/update": "save", "/api/feeds/move": "save",
+    "/api/mark-all": "markAll", "/api/mark-unread": "undo", "/api/opml": "import",
+    "/api/clean": "clean"
+}
+var busyHandlers = []
+
+function addBusyHandler(handler) {
+    busyHandlers.push(handler)
+}
+
+function removeBusyHandler(handler) {
+    var at = busyHandlers.indexOf(handler)
+    if (at >= 0)
+        busyHandlers.splice(at, 1)
+}
+
+function notifyBusy(kind, delta) {
+    for (var i = 0; i < busyHandlers.length; ++i)
+        busyHandlers[i](kind, delta)
+}
+
 function expire() {
     var now = Date.now()
     var overdue = pending.filter(function (entry) { return entry.deadline <= now })
@@ -28,6 +53,7 @@ function expire() {
 function request(method, path, body, callback) {
     var xhr = new XMLHttpRequest()
     var settled = false
+    var busyKind = method === "POST" ? busyRoutes[path.split("?")[0]] : undefined
     var entry = {
         "deadline": Date.now() + (slowRoutes[path.split("?")[0]] || defaultTimeout),
         "expire": function () {
@@ -43,6 +69,8 @@ function request(method, path, body, callback) {
             return
         settled = true
         pending.splice(pending.indexOf(entry), 1)
+        if (busyKind)
+            notifyBusy(busyKind, -1)
         callback(status, data, text)
     }
 
@@ -60,6 +88,8 @@ function request(method, path, body, callback) {
     // A loopback call that errors or hangs is a dead backend, not a slow one: both report status 0,
     // so the supervisor restarts it and the spinner stops.
     pending.push(entry)
+    if (busyKind)
+        notifyBusy(busyKind, 1)
 
     xhr.open(method, base + path, true)
     xhr.setRequestHeader("X-Knews-Client", clientHeader)

@@ -74,13 +74,19 @@ The first refresh starts immediately. Articles appear as each feed answers.
 
 | Action | Where |
 |---|---|
-| Change the source | the title of the list opens a menu: Unread, Starred, All Items, folders, feeds. A wide window shows them in a sidebar instead |
-| Read an article | click a row. In the popup the reader replaces the list; from 38 grid units wide the list and the reader sit side by side and the article follows the selection |
-| Star, mark read, open in browser | right-click a row, or the star that shows under the pointer; the reader toolbar has the star and the browser button |
+| Change the source | **‹ Sources** at the top left opens the *Sources* page, after Mail's Mailboxes: Unread, Starred, All Items, then each folder and the loose feeds in rounded groups, with unread counts and a check on the current one. Type to filter, arrows move, Enter chooses, Done or Esc goes back. A popup 56 grid units or wider shows the same list as a sidebar |
+| Read an article | click a row. In the window the article takes the whole page, and the toolbar slides away while you read down; scroll up to bring it back. In a narrow popup the reader replaces the list; a popup 38 grid units or wider shows both side by side and the article follows the selection |
+| Star, mark read, open in browser | right-click a row, or the star that shows under the pointer; the reader toolbar has Add star and Open in browser |
 | Search | the search field under the title |
 | Refresh now | the refresh button in the header |
-| Mark all as read, add a feed, open in a window, settings | the `⋮` menu in the header. Mark all as read asks once, then offers Undo for 9 seconds |
-| Text appearance in the reader | the `Aa` button: size, theme, font, spacing, margins, reload the full article |
+| Mark all as read, add a feed | the header toolbar. Mark all as read asks once, then offers Undo for 9 seconds |
+| Open in a window | the window button in the header toolbar, always shown in the popup, and in the reader toolbar |
+| Settings | the gear button at the end of the header |
+| Text appearance in the reader | **Aa** on the reader toolbar opens one panel: smaller and larger text, a circle per theme (Plasma, Light, Sepia, Dark), the fonts, spacing, margins and *Reload Full Article* |
+| Reading progress | the reader saves how far you got and opens there next time. A started article shows a short bar and the percentage in the list |
+| Free disk space | *Settings → Storage*: remove read, unstarred articles older than a week, a month, three months or any age, and unused cached images. **Delete All Feeds…** removes every feed and article (offers an OPML export first) |
+| Long writes | adding, deleting or moving feeds, importing, marking all read and cleaning show a busy dialog over the blurred view until they finish |
+| Backend, bulk import, OPML | *Settings → Show Advanced Settings* |
 | List text size | *Settings → Reading*, first row |
 | Backend status or a new release | the strip above the list, visible only when it has something to report |
 
@@ -100,9 +106,10 @@ The first refresh starts immediately. Articles appear as each feed answers.
 | `R` or `F5` | refresh |
 | `Shift+A`, `Ctrl+Z` | mark everything here read, undo it while the notice shows |
 | `Ctrl+N`, `Ctrl+,` | add a feed, open the settings |
+| `F1` | this list of keys, in its own window |
 | `Esc` | go back one level; with nothing open it closes the popup |
 
-*Settings → Keyboard* shows the same list. Rows, buttons, sheets and notices have names and roles
+**F1**, or the **!** button at the top of Settings, opens the same list in its own window. Rows, buttons, sheets and notices have names and roles
 for screen readers.
 
 ## Widget vs Window Mode

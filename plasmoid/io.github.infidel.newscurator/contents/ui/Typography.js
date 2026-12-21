@@ -8,9 +8,9 @@
 // icon of its group. All names are Breeze names that exist at 22 px (checked on Fedora 44).
 var THEMES = [
     { value: "auto", label: "Follow Plasma", icon: "color-management" },
-    { value: "light", label: "Light", icon: "brightness-high" },
-    { value: "sepia", label: "Sepia", icon: "image-x-generic" },
-    { value: "dark", label: "Dark", icon: "brightness-low" }
+    { value: "light", label: "Light", icon: "brightness-high", bg: "#fbfbf9", fg: "#1b1b1b" },
+    { value: "sepia", label: "Sepia", icon: "image-x-generic", bg: "#f4ecd8", fg: "#3b3226" },
+    { value: "dark", label: "Dark", icon: "brightness-low", bg: "#16181c", fg: "#d7dae0" }
 ]
 
 var SIZES = [80, 100, 115, 130, 145, 160]

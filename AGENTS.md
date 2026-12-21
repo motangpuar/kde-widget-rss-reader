@@ -153,14 +153,30 @@ LICENSE
   arrives right after the first successful sync, so reloading there repainted identical rows.
 
 ## Look (QML)
-- After Apple Mail and Settings: content first, one title, at most two visible header buttons,
-  everything else in a menu or on a key. Do not add icon buttons to the header or a row.
-- Panes follow `MainView.panes`: 1 below 38 grid units, list and reader from 38, plus
-  `Sidebar.qml` from 56. Beside the list, `followSelection` opens the selected row.
-- Accent = `ArticleList.starAccent` (theme highlight darkened or lightened for contrast). Use it for
-  the unread dot, the star, Back, Done and Undo; nothing else is coloured.
-- Sheets are `Kirigami.ShadowedRectangle` cards with radius `smallSpacing * 3`, no border. Settings
-  fills the pane below 30 grid units.
+- After the KDE Human Interface Guidelines: stock Kirigami and Plasma controls, actions as
+  plain header buttons (no overflow menu, `Kirigami.ActionToolBar` also builds its buttons late), no hover-only controls
+  except the row star.
+- A window (`windowed`) is always one page, after Instapaper: list, Sources or article in a centred
+  column (`pageColumn`, 42 grid units), and the reader toolbar slides away while reading down.
+- `NewsWindow` paints a spinner, then loads `MainView` in one go (0.75 s). Do not use an
+  asynchronous `Loader` there: it took 8 s.
+- In the popup, panes follow `MainView.panes`: 1 below 38 grid units, list and reader from 38, plus
+  `Sidebar.qml` (Window colour set) from 56. Beside the list, `followSelection` opens the selected row.
+- Colours come from the theme unchanged: selection is a solid `highlightColor` with
+  `highlightedTextColor`, stars are the `rating` icons. No derived accents.
+- Settings is a System Settings page: separator, level 3 heading, grey explanation, check boxes.
+  Notices are `Kirigami.InlineMessage`; confirmations put the affirmative button before Cancel.
+  Bulk import, OPML and backend controls sit behind *Show Advanced Settings* (`showAdvanced`).
+- Source choice below 56 grid units is the Sources page in `MainView` (a `Sidebar` with
+  `grouped: true`, `chooseOnMove: false` and a filter), after Mail's Mailboxes. The reader toolbar is
+  Back, Star, `Aa` (one panel), window, browser. `takeFocus()` does nothing while the page or the
+  busy dialog is open.
+- Bulk writes listed in `Api.busyRoutes` raise `busyCount`; `MainView` blurs `content` and shows
+  the busy dialog for at least 400 ms. Star, read and progress writes stay silent.
+- In a `RowLayout` toolbar never give a child `Layout.fillHeight`: it propagates up and the toolbar
+  claims the whole reader height.
+- Reader progress: `ReaderView.rendering` covers a new article until its height is quiet for
+  300 ms (cap 2.5 s), then restores `article.progress`; `progressReported` carries only increases.
 
 ## Keyboard and accessibility (QML)
 - Keys bubble: `ArticleList` and `ReaderView` handle their own, `MainView.handleKey` takes the rest,
@@ -169,7 +185,7 @@ LICENSE
 - `MainView.takeFocus()` is the only place that decides where the focus goes after a view change.
 - The current list row holds the focus; a screen reader reads a row only then.
 - An icon-only button sets `text`: that is its accessible name. The tooltip shows `parent.text`.
-- A new key goes in three places: the handler, the README table, *Settings → Keyboard*.
+- A new key goes in three places: the handler, the README table, `KeyboardHelp.qml` (F1 or ! in Settings).
 
 ## Rules
 - Backend must stay stdlib-only (host is an immutable OS; no pip installs).
