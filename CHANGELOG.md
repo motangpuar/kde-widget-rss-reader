@@ -23,6 +23,13 @@ Releases before 1.10.0 are described on the
 
 ### Changed
 
+- New look, after Apple Mail and Settings. The list header holds the source as a title, the count,
+  a search field, Refresh and one menu. Rows show the date on the right, a gold star when starred
+  and a right-click menu. A window or a wide popup shows list and reader side by side, and from
+  56 grid units a source sidebar as well. The reader toolbar has Back, Star, `Aa` and the browser.
+  Settings uses grouped cards with switches and one menu per feed. Confirmations are centred
+  alerts and the Undo notice is a capsule at the bottom.
+
 - Feeds refresh in parallel, and an OPML import follows feeds in parallel.
 - Adding a feed downloads it once instead of two or three times.
 - The backend deletes cached images that nothing uses after seven days.

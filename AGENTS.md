@@ -152,6 +152,16 @@ LICENSE
 - **`onBackendPortChanged` reloads only when the widget is not `backendUp`**: the endpoint line
   arrives right after the first successful sync, so reloading there repainted identical rows.
 
+## Look (QML)
+- After Apple Mail and Settings: content first, one title, at most two visible header buttons,
+  everything else in a menu or on a key. Do not add icon buttons to the header or a row.
+- Panes follow `MainView.panes`: 1 below 38 grid units, list and reader from 38, plus
+  `Sidebar.qml` from 56. Beside the list, `followSelection` opens the selected row.
+- Accent = `ArticleList.starAccent` (theme highlight darkened or lightened for contrast). Use it for
+  the unread dot, the star, Back, Done and Undo; nothing else is coloured.
+- Sheets are `Kirigami.ShadowedRectangle` cards with radius `smallSpacing * 3`, no border. Settings
+  fills the pane below 30 grid units.
+
 ## Keyboard and accessibility (QML)
 - Keys bubble: `ArticleList` and `ReaderView` handle their own, `MainView.handleKey` takes the rest,
   `goBack()` undoes one level per `Esc` and returns false when nothing is open, so Plasma closes

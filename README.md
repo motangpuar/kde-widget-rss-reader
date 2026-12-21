@@ -74,15 +74,13 @@ The first refresh starts immediately. Articles appear as each feed answers.
 
 | Action | Where |
 |---|---|
-| Change the scope | the scope button in the header: icon, name, chevron. The menu holds Unread, Starred, All items, then folder submenus, then ungrouped feeds |
-| Add a feed | `+` in the header |
-| Read an article | click a row; the reader replaces the list |
-| Open in browser | `internet-services` on a row, or the reader toolbar |
-| Star | star icon on a row or in the reader toolbar |
-| Mark everything read | `mail-mark-read` in the header, then confirm. The notice banner keeps an Undo for 9 seconds |
-| Refresh now | `view-refresh` in the header |
-| Search | `edit-find` in the header toggles the search field. `Enter` closes it |
-| Text appearance in the reader | `Text` button at the end of the reader toolbar |
+| Change the source | the title of the list opens a menu: Unread, Starred, All Items, folders, feeds. A wide window shows them in a sidebar instead |
+| Read an article | click a row. In the popup the reader replaces the list; from 38 grid units wide the list and the reader sit side by side and the article follows the selection |
+| Star, mark read, open in browser | right-click a row, or the star that shows under the pointer; the reader toolbar has the star and the browser button |
+| Search | the search field under the title |
+| Refresh now | the refresh button in the header |
+| Mark all as read, add a feed, open in a window, settings | the `⋮` menu in the header. Mark all as read asks once, then offers Undo for 9 seconds |
+| Text appearance in the reader | the `Aa` button: size, theme, font, spacing, margins, reload the full article |
 | List text size | *Settings → Reading*, first row |
 | Backend status or a new release | the strip above the list, visible only when it has something to report |
 

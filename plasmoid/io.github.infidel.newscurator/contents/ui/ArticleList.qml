@@ -18,9 +18,8 @@ Item {
     property bool loading: false
     property bool refreshRunning: false
     property string searchText: ""
-    // The search field only exists while it is in use: an always-present field pushed the list
-    // down and made the header read as a form instead of a toolbar.
-    property bool searchOpen: false
+    // A window wide enough for the sidebar lists the sources there, so the title is no menu.
+    property bool sidebarShown: false
     property bool backendUp: true
     // Distinguishes "never came up yet" from "was up and died": the second case is the one that
     // used to look like a hang, and it is the one worth a restart button.
@@ -292,7 +291,7 @@ Item {
     property int currentRow: 0
     // The focus ring shows after a key press and goes away on a click.
     property bool keyboardUsed: false
-    readonly property bool searchShown: searchField.visible
+    readonly property bool searchShown: searchField.text.length > 0 || searchField.activeFocus
     readonly property bool searchFocused: searchField.activeFocus
 
     function takeFocus() {
@@ -300,12 +299,10 @@ Item {
     }
 
     function openSearch() {
-        searchOpen = true
         searchField.forceActiveFocus()
     }
 
     function closeSearch() {
-        searchOpen = false
         searchField.text = ""
         takeFocus()
     }
@@ -323,6 +320,37 @@ Item {
         if (item.published > 0)
             parts.push(Api.longDate(item.published))
         return parts.join(", ")
+    }
+
+    // Right-click menu of a row, filled in for the row that asked.
+    property var menuRow: null
+    property bool menuRowStarred: false
+    function openRowMenu(row, starred) {
+        menuRow = row
+        menuRowStarred = starred
+        rowMenu.popup()
+    }
+
+    PlasmaComponents3.Menu {
+        id: rowMenu
+        PlasmaComponents3.MenuItem {
+            text: listRoot.menuRow && listRoot.menuRow.read === 0 ? i18n("Mark as Read")
+                                                                    : i18n("Mark as Unread")
+            icon.name: "mail-mark-read"
+            onTriggered: listRoot.readToggled(listRoot.menuRow.id, listRoot.menuRow.read === 1)
+        }
+        PlasmaComponents3.MenuItem {
+            text: listRoot.menuRowStarred ? i18n("Remove Star") : i18n("Add Star")
+            icon.name: "rating"
+            onTriggered: listRoot.starToggled(listRoot.menuRow.id, listRoot.menuRowStarred)
+        }
+        PlasmaComponents3.MenuSeparator {}
+        PlasmaComponents3.MenuItem {
+            text: i18n("Open in Browser")
+            icon.name: "internet-services"
+            enabled: !!listRoot.menuRow && !!listRoot.menuRow.url
+            onTriggered: Qt.openUrlExternally(listRoot.menuRow.url)
+        }
     }
 
     signal rowMoved(int index)
@@ -373,189 +401,162 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // Header. Plasma applets own their chrome, so this is a flat bar, not a ToolBar: one
-        // navigation control (the scope), the count, one primary action (refresh) and an overflow
-        // menu for the rest — five equal icon buttons is what made the bar read as clutter.
-        Item {
+        // Header, after Apple Mail: the scope is the title and opens the source menu, the count sits
+        // under it, and only Refresh and one menu stay visible. Everything else is in that menu or
+        // on a key, so the bar never turns into a row of equal icons.
+        ColumnLayout {
             id: header
             Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.smallSpacing
-            Layout.rightMargin: Kirigami.Units.smallSpacing
-            Layout.topMargin: Kirigami.Units.smallSpacing
-            implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.9)
+            Layout.leftMargin: Kirigami.Units.gridUnit * 0.6
+            Layout.rightMargin: Kirigami.Units.smallSpacing * 2
+            Layout.topMargin: Kirigami.Units.smallSpacing * 2
+            Layout.bottomMargin: Kirigami.Units.smallSpacing * 2
+            spacing: Kirigami.Units.smallSpacing
 
             RowLayout {
-                anchors.fill: parent
+                Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
 
-                // Navigation: a button that is only as wide as its content, so the bar is not one
-                // stretched control. Icon, name, then the chevron inline after the text.
                 PlasmaComponents3.ToolButton {
                     id: sourceButton
                     objectName: "source-button"
-                    implicitHeight: parent.height
+                    // The sidebar lists the sources in a wide window; the title is then plain text.
+                    enabled: !listRoot.sidebarShown
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
                     leftPadding: Kirigami.Units.smallSpacing
                     rightPadding: Kirigami.Units.smallSpacing
-                    
-                    enabled: listRoot.total > 0
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: Kirigami.Units.gridUnit * 6
-                    Layout.preferredWidth: sourceContent.implicitWidth + leftPadding + rightPadding
-                    Layout.maximumWidth: Layout.preferredWidth
-
                     text: listRoot.selectionTitle
-
-                    icon.name: listRoot.scopeIconName().length > 0
-                               ? listRoot.scopeIconName()
-                               : listRoot.scopeFallbackIconName()
-                    icon.source: listRoot.scopeIconSource()
+                    Accessible.description: i18n("Choose what to show")
                     onClicked: listRoot.openSources()
-                    PlasmaComponents3.ToolTip { text: i18n("Filter by folder or source") }
+                    PlasmaComponents3.ToolTip { text: i18n("Choose what to show") }
 
                     contentItem: RowLayout {
-                        id: sourceContent
-                        spacing: Kirigami.Units.smallSpacing / 2
-
-                        Kirigami.Icon {
-                            visible: sourceButton.icon.source.toString().length > 0
-                                     || sourceButton.icon.name.length > 0
-                            source: sourceButton.icon.source.toString().length > 0
-                                    ? sourceButton.icon.source : sourceButton.icon.name
-                            implicitWidth: Kirigami.Units.iconSizes.small
-                            implicitHeight: implicitWidth
-                            opacity: sourceButton.enabled ? 1 : 0.5
-                        }
+                        spacing: Kirigami.Units.smallSpacing
                         Text {
+                            Layout.fillWidth: true
                             text: sourceButton.text
                             color: Kirigami.Theme.textColor
-                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.2)
+                            font.weight: Font.Bold
                             elide: Text.ElideRight
-                            Layout.maximumWidth: sourceButton.width - Kirigami.Units.gridUnit * 2
                         }
-                        // The chevron sits right after the label: this is a menu, not a plain button.
                         Kirigami.Icon {
+                            visible: !listRoot.sidebarShown
                             source: "arrow-down"
-                            implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.6)
+                            implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.7)
                             implicitHeight: implicitWidth
-                            opacity: sourceButton.enabled ? 0.7 : 0.4
+                            opacity: 0.6
                         }
                     }
-                }
-
-                // Count follows the button instead of floating in the middle of the bar.
-                // Unread count of the current scope: quiet chip, never loose floating text.
-                Rectangle {
-                    visible: listRoot.total > 0
-                    implicitWidth: Math.max(countLabel.implicitWidth + Kirigami.Units.smallSpacing * 2,
-                                            Math.round(Kirigami.Units.gridUnit * 1.1))
-                    implicitHeight: Math.round(Kirigami.Units.gridUnit * 0.95)
-                    radius: implicitHeight / 2
-                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                   Kirigami.Theme.textColor.b, 0.1)
-                    Text {
-                        id: countLabel
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: i18np("%1 article", "%1 articles", listRoot.total)
-                        anchors.centerIn: parent
-                        text: listRoot.total
-                        color: Kirigami.Theme.textColor
-                        opacity: 0.8
-                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
+                    // Plain until hovered: a title, not a button that sits in a frame.
+                    background: Rectangle {
+                        radius: Kirigami.Units.smallSpacing * 1.5
+                        color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                       Kirigami.Theme.textColor.b,
+                                       sourceButton.pressed ? 0.14
+                                       : (sourceButton.hovered || sourceButton.visualFocus) ? 0.07 : 0)
                     }
                 }
 
                 Item { Layout.fillWidth: true }
 
-                // Global Spinner to be used by others
                 PlasmaComponents3.BusyIndicator {
                     Layout.alignment: Qt.AlignVCenter
-                    visible: loading || spinnerLoading
-                    running: loading || spinnerLoading
+                    visible: listRoot.loading || listRoot.spinnerLoading || listRoot.refreshRunning
+                    running: visible
                     implicitWidth: Kirigami.Units.iconSizes.smallMedium
                     implicitHeight: implicitWidth
                 }
-
-                // One icon per action, in a stable order: search, mark read, refresh, add, settings.
                 PlasmaComponents3.ToolButton {
-                    text: i18n("Search")
-                    icon.name: "edit-find"
-                    display: AbstractButton.IconOnly
-                    enabled: listRoot.total > 0
-                    implicitHeight: parent.height
-                    onClicked: listRoot.searchShown ? listRoot.closeSearch() : listRoot.openSearch()
-                    PlasmaComponents3.ToolTip { text: parent.text }
-                }
-                PlasmaComponents3.ToolButton {
-                    text: i18n("Mark everything here read…")
-                    icon.name: "mail-mark-read"
-                    display: AbstractButton.IconOnly
-                    implicitHeight: parent.height
-                    enabled: listRoot.total > 0
-                    onClicked: listRoot.markAllRequested()
-                    PlasmaComponents3.ToolTip { text: parent.text }
-                }
-                PlasmaComponents3.ToolButton {
-                    text: listRoot.refreshRunning ? i18n("Refreshing…") : i18n("Refresh feeds")
+                    text: i18n("Refresh feeds")
                     icon.name: "view-refresh"
                     display: AbstractButton.IconOnly
-                    implicitHeight: parent.height
-                    enabled: listRoot.total > 0
-                    onClicked: listRoot.refreshRequested()
                     visible: !listRoot.refreshRunning
+                    onClicked: listRoot.refreshRequested()
                     PlasmaComponents3.ToolTip { text: parent.text }
                 }
-                PlasmaComponents3.BusyIndicator {
-                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.9)
+                PlasmaComponents3.ToolButton {
+                    id: moreButton
+                    text: i18n("More")
+                    icon.name: "overflow-menu"
+                    display: AbstractButton.IconOnly
+                    onClicked: moreMenu.popup(moreButton, moreButton.width - moreMenu.implicitWidth,
+                                              moreButton.height)
+                    PlasmaComponents3.ToolTip { text: parent.text }
+                }
+            }
+
+            Text {
+                Layout.leftMargin: Kirigami.Units.smallSpacing
+                visible: text.length > 0
+                text: {
+                    if (listRoot.total <= 0)
+                        return ""
+                    if (listRoot.searchText.length > 0)
+                        return i18np("%1 match", "%1 matches", listRoot.total)
+                    if (listRoot.view === "unread" && listRoot.selectedFeedId <= 0
+                            && listRoot.selectedFolder.length === 0)
+                        return i18np("%1 unread", "%1 unread", listRoot.total)
+                    return i18np("%1 article", "%1 articles", listRoot.total)
+                }
+                color: Kirigami.Theme.disabledTextColor
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
+            }
+
+            // Always in view, as in Mail: a search that needs a button first is one step too many.
+            PlasmaComponents3.TextField {
+                id: searchField
+                Layout.fillWidth: true
+                Layout.topMargin: Kirigami.Units.smallSpacing
+                leftPadding: Kirigami.Units.gridUnit * 1.5
+                placeholderText: i18n("Search")
+                text: listRoot.searchText
+                clearButtonShown: true
+                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                onTextChanged: listRoot.searchChanged(text)
+                Accessible.name: i18n("Search articles")
+                onAccepted: listRoot.takeFocus()
+                Keys.onDownPressed: listRoot.takeFocus()
+
+                Kirigami.Icon {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Kirigami.Units.smallSpacing * 1.5
+                    anchors.verticalCenter: parent.verticalCenter
+                    source: "search"
+                    implicitWidth: Kirigami.Units.iconSizes.small
                     implicitHeight: implicitWidth
-                    Layout.alignment: Qt.AlignVCenter
-                    running: visible
-                    visible: listRoot.refreshRunning
-                }
-                PlasmaComponents3.ToolButton {
-                    text: i18n("Add feed")
-                    icon.name: "list-add"
-                    display: AbstractButton.IconOnly
-                    implicitHeight: parent.height
-                    onClicked: listRoot.addFeedRequested()
-                    PlasmaComponents3.ToolTip { text: parent.text }
-                }
-                PlasmaComponents3.ToolButton {
-                    text: i18n("Open in a window")
-                    visible: !listRoot.windowed
-                    icon.name: "window-new"
-                    display: AbstractButton.IconOnly
-                    implicitHeight: parent.height
-                    onClicked: listRoot.windowRequested()
-                    PlasmaComponents3.ToolTip { text: parent.text }
-                }
-                PlasmaComponents3.ToolButton {
-                    text: i18n("Settings")
-                    icon.name: "settings-configure"
-                    display: AbstractButton.IconOnly
-                    implicitHeight: parent.height
-                    onClicked: listRoot.settingsRequested()
-                    PlasmaComponents3.ToolTip { text: parent.text }
+                    opacity: 0.55
                 }
             }
         }
 
-        PlasmaComponents3.TextField {
-            id: searchField
-            Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.smallSpacing
-            Layout.rightMargin: Kirigami.Units.smallSpacing
-            Layout.bottomMargin: Kirigami.Units.smallSpacing
-            visible: listRoot.searchOpen || listRoot.searchText.length > 0
-            placeholderText: i18n("Search articles…")
-            text: listRoot.searchText
-            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
-            onTextChanged: listRoot.searchChanged(text)
-            Accessible.name: i18n("Search articles")
-            onAccepted: {
-                listRoot.searchOpen = false
-                listRoot.takeFocus()
+        PlasmaComponents3.Menu {
+            id: moreMenu
+            PlasmaComponents3.MenuItem {
+                text: i18n("Mark All as Read")
+                icon.name: "mail-mark-read"
+                enabled: listRoot.total > 0
+                onTriggered: listRoot.markAllRequested()
             }
-            Keys.onDownPressed: listRoot.takeFocus()
+            PlasmaComponents3.MenuItem {
+                text: i18n("Add Feed…")
+                icon.name: "list-add"
+                onTriggered: listRoot.addFeedRequested()
+            }
+            PlasmaComponents3.MenuSeparator {}
+            PlasmaComponents3.MenuItem {
+                text: i18n("Open in Window")
+                icon.name: "window-new"
+                visible: !listRoot.windowed
+                height: visible ? implicitHeight : 0
+                onTriggered: listRoot.windowRequested()
+            }
+            PlasmaComponents3.MenuItem {
+                text: i18n("Settings…")
+                icon.name: "configure"
+                onTriggered: listRoot.settingsRequested()
+            }
         }
 
         Rectangle {
@@ -764,11 +765,12 @@ Item {
                     required property var modelData
                     required property int index
                     width: itemView.width - itemView.rightMargin
-                    height: cardLayout.implicitHeight + Math.round(Kirigami.Units.gridUnit * 0.55)
+                    height: cardLayout.implicitHeight + pad * 2
+                    readonly property real pad: Math.round(Kirigami.Units.gridUnit * 0.55)
+                    // Left column that holds the unread dot; the text and the separator start after it.
+                    readonly property real gutter: Math.round(Kirigami.Units.gridUnit * 1.15)
                     readonly property bool current: modelData.id === listRoot.currentItemId
-                    // Hover is a property of the row, not of the click area: it used to be tracked
-                    // by a MouseArea that excluded the icon column, so moving onto the star or the
-                    // browser button killed the highlight and faded the icons away under the cursor.
+                    // Hover belongs to the row, not to the click area, so the star keeps it.
                     readonly property bool hovered: cardHover.hovered
                     HoverHandler { id: cardHover }
                     readonly property bool unread: modelData.read === 0
@@ -779,6 +781,7 @@ Item {
                                                        ? listRoot.serverStars[String(modelData.id)]
                                                        : modelData.starred === 1)
                     readonly property string favicon: listRoot.feedIcon(modelData.feed_id)
+                    readonly property real scale_: listRoot.textScale
 
                     // The current row holds the focus, so a screen reader reads each row on a move.
                     focus: ListView.isCurrentItem
@@ -787,17 +790,30 @@ Item {
                     Accessible.focusable: true
                     Accessible.onPressAction: listRoot.itemActivated(modelData.id)
 
+                    // Hairline from the text edge, hidden around the selection, as in Mail.
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.leftMargin: card.gutter
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: Kirigami.Theme.textColor
+                        opacity: card.current || card.hovered ? 0 : 0.09
+                    }
+
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 1
-                        radius: Kirigami.Units.smallSpacing / 2
+                        anchors.leftMargin: Kirigami.Units.smallSpacing
+                        anchors.rightMargin: 0
+                        anchors.topMargin: 1
+                        anchors.bottomMargin: 1
+                        radius: Kirigami.Units.smallSpacing * 2
                         color: card.current
-                               ? Qt.rgba(Kirigami.Theme.highlightColor.r,
-                                         Kirigami.Theme.highlightColor.g,
-                                         Kirigami.Theme.highlightColor.b, 0.18)
+                               ? Qt.rgba(listRoot.starAccent.r, listRoot.starAccent.g,
+                                         listRoot.starAccent.b, 0.16)
                                : (card.hovered
                                   ? Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                            Kirigami.Theme.textColor.b, 0.07)
+                                            Kirigami.Theme.textColor.b, 0.05)
                                   : "transparent")
                         border.width: listRoot.keyboardUsed && itemView.activeFocus
                                       && card.index === itemView.currentIndex ? 2 : 0
@@ -805,136 +821,120 @@ Item {
                     }
 
                     MouseArea {
-                        id: cardArea
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        hoverEnabled: true
-                        onClicked: {
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (mouse) => {
+                            if (mouse.button === Qt.RightButton) {
+                                listRoot.openRowMenu(card.modelData, card.starred)
+                                return
+                            }
                             listRoot.keyboardUsed = false
                             listRoot.itemActivated(card.modelData.id)
                         }
                     }
 
+                    Rectangle {
+                        x: Math.round((card.gutter - width) / 2) + Kirigami.Units.smallSpacing / 2
+                        y: card.pad + Math.round(titleText.font.pixelSize * 0.45)
+                        width: Math.round(Kirigami.Units.gridUnit * 0.5)
+                        height: width
+                        radius: width / 2
+                        color: listRoot.starAccent
+                        visible: card.unread
+                    }
+
                     RowLayout {
                         id: cardLayout
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: Kirigami.Units.smallSpacing
-                        spacing: Kirigami.Units.smallSpacing
-
-                        Rectangle {
-                            Layout.alignment: Qt.AlignTop
-                            Layout.topMargin: Kirigami.Units.smallSpacing * 1.4
-                            implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.42)
-                            implicitHeight: implicitWidth
-                            radius: implicitWidth / 2
-                            color: Kirigami.Theme.highlightColor
-                            opacity: card.unread ? 1 : 0
-                        }
+                        x: card.gutter
+                        y: card.pad
+                        width: card.width - card.gutter - Kirigami.Units.smallSpacing * 2
+                        spacing: Kirigami.Units.smallSpacing * 2
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: Math.round(Kirigami.Units.gridUnit * 0.2)
+                            Layout.alignment: Qt.AlignTop
+                            spacing: Math.round(Kirigami.Units.gridUnit * 0.15)
 
-                            Text {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: card.modelData.title
-                                color: card.unread ? Kirigami.Theme.textColor
-                                                   : Kirigami.Theme.disabledTextColor
-                                font.bold: card.unread
-                                font.pixelSize:
-                                    Math.round(Kirigami.Units.gridUnit * 0.82 * listRoot.textScale)
-                                lineHeight: 1.15
-                                lineHeightMode: Text.ProportionalHeight
-                                wrapMode: Text.WordWrap
-                                // Narrow widget: one line, so title, source, author and date keep
-                                // the row without the summary pushing them around.
-                                maximumLineCount: card.width > Kirigami.Units.gridUnit * 24 ? 2 : 1
-                                elide: Text.ElideRight
+                                spacing: Kirigami.Units.smallSpacing
+
+                                Text {
+                                    id: titleText
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignTop
+                                    text: card.modelData.title
+                                    color: Kirigami.Theme.textColor
+                                    font.weight: card.unread ? Font.DemiBold : Font.Normal
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.82 * card.scale_)
+                                    lineHeight: 1.12
+                                    lineHeightMode: Text.ProportionalHeight
+                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.topMargin: Math.round(Kirigami.Units.gridUnit * 0.08)
+                                    visible: card.starred
+                                    text: "\u2605"
+                                    color: listRoot.starAccent
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66 * card.scale_)
+                                }
+                                Text {
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.topMargin: Math.round(Kirigami.Units.gridUnit * 0.08)
+                                    text: Api.relativeTime(card.modelData.published)
+                                    color: Kirigami.Theme.disabledTextColor
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66 * card.scale_)
+                                }
                             }
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: Math.round(Kirigami.Units.smallSpacing * 0.6)
+                                spacing: Math.round(Kirigami.Units.smallSpacing * 0.8)
 
-                                // Cached icon first; a theme glyph covers a missing file and an
-                                // SVG that QtSvg refuses to parse, so the row never shows a gap.
+                                // Cached icon first; a theme glyph covers a missing or unreadable one.
                                 Image {
                                     id: faviconImage
                                     visible: status === Image.Ready
                                     source: card.favicon
-                                    sourceSize.width: Math.round(Kirigami.Units.gridUnit * 0.8)
-                                    sourceSize.height: Math.round(Kirigami.Units.gridUnit * 0.8)
-                                    Layout.preferredWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
-                                    Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 0.8)
+                                    sourceSize.width: Math.round(Kirigami.Units.gridUnit * 0.75)
+                                    sourceSize.height: Math.round(Kirigami.Units.gridUnit * 0.75)
+                                    Layout.preferredWidth: Math.round(Kirigami.Units.gridUnit * 0.75)
+                                    Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 0.75)
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
                                 }
                                 Kirigami.Icon {
                                     visible: faviconImage.status !== Image.Ready
                                     source: "application-rss+xml"
-                                    opacity: 0.6
-                                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
+                                    opacity: 0.55
+                                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.75)
                                     implicitHeight: implicitWidth
                                     Layout.preferredWidth: implicitWidth
                                     Layout.preferredHeight: implicitHeight
                                 }
-
-                                // Source, author and date are three separate fields: the date keeps
-                                // its width, the author gives way, and the source gives way first.
-                                // One joined string used to elide the author and the date away.
                                 Text {
                                     Layout.fillWidth: true
-                                    text: card.modelData.feed_title || ""
+                                    text: card.modelData.author
+                                          ? (card.modelData.feed_title || "") + "  ·  " + card.modelData.author
+                                          : (card.modelData.feed_title || "")
                                     color: Kirigami.Theme.disabledTextColor
-                                    font.pixelSize:
-                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68 * card.scale_)
                                     elide: Text.ElideRight
-                                }
-                                Text {
-                                    visible: !!card.modelData.author
-                                    text: "·"
-                                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                                   Kirigami.Theme.textColor.b, 0.35)
-                                    font.pixelSize:
-                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
-                                }
-                                Text {
-                                    Layout.maximumWidth: Math.round(card.width * 0.42)
-                                    visible: !!card.modelData.author
-                                    text: card.modelData.author || ""
-                                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                                   Kirigami.Theme.textColor.b, 0.78)
-                                    font.pixelSize:
-                                        Math.round(Kirigami.Units.gridUnit * 0.66 * listRoot.textScale)
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    text: "·"
-                                    color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                                   Kirigami.Theme.textColor.b, 0.35)
-                                    font.pixelSize:
-                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
-                                }
-                                Text {
-                                    // No fillWidth and no elide: the date never loses its space.
-                                    text: Api.relativeTime(card.modelData.published)
-                                    color: Kirigami.Theme.disabledTextColor
-                                    font.pixelSize:
-                                        Math.round(Kirigami.Units.gridUnit * 0.62 * listRoot.textScale)
                                 }
                             }
 
                             Text {
                                 Layout.fillWidth: true
-                                visible: text.length > 0 && card.width > Kirigami.Units.gridUnit * 20
-                                text: card.modelData.summary || ""
-                                color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                               Kirigami.Theme.textColor.b, 0.7)
-                                font.pixelSize:
-                                    Math.round(Kirigami.Units.gridUnit * 0.72 * listRoot.textScale)
-                                lineHeight: 1.2
+                                Layout.topMargin: Math.round(Kirigami.Units.gridUnit * 0.1)
+                                visible: text.length > 0
+                                text: (card.modelData.summary || "").replace(/\s+/g, " ").trim()
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72 * card.scale_)
+                                lineHeight: 1.18
                                 lineHeightMode: Text.ProportionalHeight
                                 wrapMode: Text.WordWrap
                                 maximumLineCount: 2
@@ -945,11 +945,11 @@ Item {
                         Rectangle {
                             visible: card.modelData.thumb === true
                             Layout.alignment: Qt.AlignTop
-                            implicitWidth: Kirigami.Units.iconSizes.large
-                            implicitHeight: Kirigami.Units.iconSizes.large
-                            radius: Kirigami.Units.smallSpacing / 2
+                            implicitWidth: Math.round(Kirigami.Units.gridUnit * 3.2)
+                            implicitHeight: implicitWidth
+                            radius: Kirigami.Units.smallSpacing * 1.5
                             color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                                           Kirigami.Theme.textColor.b, 0.08)
+                                           Kirigami.Theme.textColor.b, 0.06)
                             clip: true
                             Image {
                                 anchors.fill: parent
@@ -960,53 +960,31 @@ Item {
                                         ? listRoot.thumbBase + card.modelData.id : ""
                             }
                         }
-
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 0
-                            PlasmaComponents3.ToolButton {
-                                text: card.starred ? i18n("Remove star") : i18n("Add star")
-                                focusPolicy: Qt.NoFocus
-                                implicitWidth: Kirigami.Units.iconSizes.smallMedium
-                                implicitHeight: Kirigami.Units.iconSizes.smallMedium
-                                padding: 0
-                                opacity: card.starred || card.hovered ? 1 : 0.65
-                                onClicked: listRoot.starToggled(card.modelData.id, card.starred)
-
-                                // A text glyph, not a themed icon: the icon theme on this machine
-                                // is `freedesktop`, where `rating` and `rating-unrated` resolve to
-                                // the same glyph and ignore colour, and the accent here is a pale
-                                // lavender that disappears next to the text. Filled vs hollow plus
-                                // a saturated gold reads in every theme.
-                                contentItem: Text {
-                                    text: card.starred ? "\u2605" : "\u2606"
-                                    // Theme accent, darkened only when it is too light to read on
-                                    // the list background. Hollow star stays plain text colour.
-                                    color: card.starred
-                                           ? listRoot.starAccent
-                                           : Qt.rgba(Kirigami.Theme.textColor.r,
-                                                     Kirigami.Theme.textColor.g,
-                                                     Kirigami.Theme.textColor.b, 0.55)
-                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.95)
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                PlasmaComponents3.ToolTip { text: parent.text }
-                            }
-                            PlasmaComponents3.ToolButton {
-                                text: i18n("Open in browser")
-                                icon.name: "internet-services"
-                                display: AbstractButton.IconOnly
-                                focusPolicy: Qt.NoFocus
-                                implicitWidth: Kirigami.Units.iconSizes.smallMedium
-                                implicitHeight: Kirigami.Units.iconSizes.smallMedium
-                                opacity: card.hovered ? 1 : 0
-                                onClicked: Qt.openUrlExternally(card.modelData.url)
-                                PlasmaComponents3.ToolTip { text: parent.text }
-                            }
-                        }
                     }
 
+                    // Star on hover only; a starred row already shows the gold star by the date.
+                    PlasmaComponents3.ToolButton {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: Kirigami.Units.smallSpacing
+                        text: card.starred ? i18n("Remove star") : i18n("Add star")
+                        display: AbstractButton.IconOnly
+                        focusPolicy: Qt.NoFocus
+                        visible: card.hovered
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium + Kirigami.Units.smallSpacing
+                        implicitHeight: implicitWidth
+                        padding: 0
+                        onClicked: listRoot.starToggled(card.modelData.id, card.starred)
+                        contentItem: Text {
+                            text: card.starred ? "\u2605" : "\u2606"
+                            color: card.starred ? listRoot.starAccent : Kirigami.Theme.disabledTextColor
+                            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.9)
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        PlasmaComponents3.ToolTip { text: parent.text }
+                    }
                 }
             }
 
@@ -1030,31 +1008,35 @@ Item {
                     implicitWidth: Kirigami.Units.iconSizes.large
                     implicitHeight: implicitWidth
                 }
-                Kirigami.Icon {
-                    Layout.alignment: Qt.AlignHCenter
+                // Heading plus one line of explanation, as Apple writes an empty view.
+                Kirigami.PlaceholderMessage {
+                    Layout.fillWidth: true
                     visible: !(listRoot.initialLoadingVisible && listRoot.items.length === 0)
                              && (listRoot.backendUp || !listRoot.backendRetrying)
-                    source: !listRoot.backendUp ? "network-disconnect"
-                          : "mail-unread"
-                    implicitWidth: Kirigami.Units.iconSizes.huge
-                    implicitHeight: Kirigami.Units.iconSizes.huge
-                    opacity: 0.4
-                    color: Kirigami.Theme.textColor
-                }
-                Text {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    color: Kirigami.Theme.disabledTextColor
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.78)
-                    text: !listRoot.backendUp
-                          ? (listRoot.statusMessage || i18n("Waiting for the news backend…"))
-                          : listRoot.items.length === 0 && listRoot.loading
-                            ? i18n("Loading articles…")
-                          : listRoot.searchText ? i18n("No matches for “%1”.", listRoot.searchText)
-                          : listRoot.view === "starred" ? i18n("Nothing starred yet.")
-                          : listRoot.view === "all" ? i18n("No articles yet. Press refresh.")
-                          : i18n("You are all caught up.")
+                    icon.name: !listRoot.backendUp ? "network-disconnect"
+                             : listRoot.searchText ? "edit-find"
+                             : listRoot.view === "starred" ? "rating"
+                             : "mail-read"
+                    text: !listRoot.backendUp ? i18n("Waiting for the Backend")
+                        : listRoot.items.length === 0 && listRoot.loading ? i18n("Loading Articles")
+                        : listRoot.searchText ? i18n("No Results")
+                        : listRoot.feeds.length === 0 ? i18n("No Feeds Yet")
+                        : listRoot.view === "starred" ? i18n("No Starred Articles")
+                        : listRoot.view === "all" ? i18n("No Articles")
+                        : i18n("All Caught Up")
+                    explanation: !listRoot.backendUp
+                                 ? (listRoot.statusMessage || i18n("News Curator starts it on its own."))
+                               : listRoot.searchText ? i18n("Nothing matches “%1”.", listRoot.searchText)
+                               : listRoot.feeds.length === 0 ? i18n("Follow a site to see its articles here.")
+                               : listRoot.view === "starred" ? i18n("Star an article to keep it here.")
+                               : listRoot.view === "all" ? i18n("Refresh to fetch new articles.")
+                               : i18n("There are no unread articles here.")
+                    helpfulAction: Kirigami.Action {
+                        enabled: listRoot.backendUp && listRoot.feeds.length === 0
+                        text: i18n("Add Feed…")
+                        icon.name: "list-add"
+                        onTriggered: listRoot.addFeedRequested()
+                    }
                 }
             }
 

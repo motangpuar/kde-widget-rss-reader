@@ -101,22 +101,25 @@ Item {
     // Plasma's default checkmark is drawn from the desktop theme and does not always show a
     // visible change here, so the indicator is drawn with two Breeze symbolic icons instead: the
     // box is always visible and the checkmark appears while the box is ticked.
-    component ToggleBox: PlasmaComponents3.CheckBox {
+    // A setting that is on or off is a switch at the end of its row, as in System Settings.
+    component ToggleBox: RowLayout {
         id: box
-
-        indicator: Item {
-            implicitWidth: Kirigami.Units.iconSizes.smallMedium
-            implicitHeight: implicitWidth
-
-            Kirigami.Icon {
-                anchors.fill: parent
-                source: "checkbox-symbolic"
-            }
-            Kirigami.Icon {
-                anchors.fill: parent
-                visible: box.checked
-                source: "checkmark-symbolic"
-            }
+        property alias text: label.text
+        property alias checked: toggle.checked
+        signal toggled()
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing
+        Text {
+            id: label
+            Layout.fillWidth: true
+            color: Kirigami.Theme.textColor
+            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
+            wrapMode: Text.WordWrap
+        }
+        PlasmaComponents3.Switch {
+            id: toggle
+            Accessible.name: label.text
+            onToggled: box.toggled()
         }
     }
 
@@ -378,7 +381,9 @@ Item {
 
     // ------------------------------------------------------------ section shell
     // One rounded card per topic so the start and the end of every section is visible.
-    component Section: Rectangle {
+    // One group per topic, as in iOS and macOS Settings: the name above a rounded card, the
+    // explanation under it in small grey text.
+    component Section: ColumnLayout {
         id: section
         property string title: ""
         property string summary: ""
@@ -387,49 +392,41 @@ Item {
         Accessible.role: Accessible.Grouping
         Accessible.name: title
         Layout.fillWidth: true
-        implicitHeight: sectionColumn.implicitHeight + Kirigami.Units.gridUnit * 1.2
-        radius: Kirigami.Units.smallSpacing + 2
-        color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                       Kirigami.Theme.textColor.b, 0.05)
-        border.width: 1
-        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                              Kirigami.Theme.textColor.b, 0.12)
+        spacing: Kirigami.Units.smallSpacing
 
-        ColumnLayout {
-            id: sectionColumn
-            anchors.fill: parent
-            anchors.margins: Kirigami.Units.gridUnit * 0.65
-            spacing: Kirigami.Units.smallSpacing
+        Text {
+            Layout.leftMargin: Kirigami.Units.gridUnit * 0.6
+            text: section.title
+            color: Kirigami.Theme.disabledTextColor
+            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.68)
+            font.weight: Font.DemiBold
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: sectionColumn.implicitHeight + Kirigami.Units.gridUnit * 1.1
+            radius: Kirigami.Units.smallSpacing * 2.5
+            color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                           Kirigami.Theme.textColor.b, 0.045)
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
-                Text {
-                    text: section.title
-                    color: Kirigami.Theme.textColor
-                    font.bold: true
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.86)
-                }
-                Text {
-                    visible: section.summary.length > 0
-                    text: section.summary
-                    color: Kirigami.Theme.disabledTextColor
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.7)
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
-                Item {
-                    visible: section.summary.length === 0
-                    Layout.fillWidth: true
-                }
+            ColumnLayout {
+                id: sectionColumn
+                anchors.fill: parent
+                anchors.leftMargin: Kirigami.Units.gridUnit * 0.75
+                anchors.rightMargin: Kirigami.Units.gridUnit * 0.6
+                anchors.topMargin: Kirigami.Units.gridUnit * 0.55
+                anchors.bottomMargin: Kirigami.Units.gridUnit * 0.55
+                spacing: Kirigami.Units.smallSpacing * 1.5
             }
-
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 1
-                color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                               Kirigami.Theme.textColor.b, 0.1)
-            }
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.gridUnit * 0.6
+            Layout.rightMargin: Kirigami.Units.gridUnit * 0.6
+            visible: section.summary.length > 0
+            text: section.summary.charAt(0).toUpperCase() + section.summary.slice(1) + "."
+            color: Kirigami.Theme.disabledTextColor
+            font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.64)
+            wrapMode: Text.WordWrap
         }
     }
 
@@ -443,17 +440,20 @@ Item {
         }
     }
 
-    Rectangle {
+    // In a narrow popup Settings takes the whole pane, like a pushed page; in a window it is a
+    // centred sheet with a shadow instead of a frame.
+    readonly property bool fullPane: width < Kirigami.Units.gridUnit * 30
+
+    Kirigami.ShadowedRectangle {
         id: card
         anchors.centerIn: parent
-        // Cap the card, then keep it inside the widget with equal margins on every edge.
-        width: Math.min(parent.width - sheet.gutter * 2, sheet.gutter * 34)
-        height: Math.min(parent.height - sheet.gutter * 2, sheet.gutter * 42)
-        radius: Kirigami.Units.smallSpacing + 2
+        width: sheet.fullPane ? parent.width : Math.min(parent.width - sheet.gutter * 2, sheet.gutter * 34)
+        height: sheet.fullPane ? parent.height : Math.min(parent.height - sheet.gutter * 2, sheet.gutter * 42)
+        radius: sheet.fullPane ? 0 : Kirigami.Units.smallSpacing * 3
         color: Kirigami.Theme.backgroundColor
-        border.width: 1
-        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                              Kirigami.Theme.textColor.b, 0.15)
+        shadow.size: sheet.fullPane ? 0 : Kirigami.Units.gridUnit * 1.5
+        shadow.yOffset: 4
+        shadow.color: Qt.rgba(0, 0, 0, 0.3)
         clip: true
 
         ColumnLayout {
@@ -461,22 +461,38 @@ Item {
             anchors.margins: sheet.gutter * 0.75
             spacing: Kirigami.Units.smallSpacing
 
-            RowLayout {
+            // Title in the middle, Done at the trailing edge, as every Apple sheet does.
+            Item {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                implicitHeight: closeButton.implicitHeight
                 Text {
-                    Layout.fillWidth: true
+                    anchors.centerIn: parent
                     text: i18n("Settings")
                     color: Kirigami.Theme.textColor
-                    font.bold: true
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 1.05)
-                    elide: Text.ElideRight
+                    font.weight: Font.Bold
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.9)
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
                 }
-                PlasmaComponents3.Button {
+                PlasmaComponents3.ToolButton {
                     id: closeButton
-                    text: i18n("Close")
-                    icon.name: "window-close"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: i18n("Done")
                     onClicked: sheet.closed()
+                    contentItem: Text {
+                        text: closeButton.text
+                        color: {
+                            var c = Kirigami.Theme.highlightColor
+                            var f = Kirigami.Theme.textColor
+                            var light = (0.2126 * f.r + 0.7152 * f.g + 0.0722 * f.b) < 0.5
+                            return light ? Qt.darker(c, 1.9) : Qt.lighter(c, 1.55)
+                        }
+                        font.weight: Font.DemiBold
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
 
@@ -636,56 +652,6 @@ Item {
                                                 opacity: 0.8
                                             }
 
-                                            // Folder picker: one click, no dragging, no multi-select.
-                                            PlasmaComponents3.ToolButton {
-                                                text: (feedCard.modelData.folder || "").length > 0
-                                                      ? i18n("Folder: %1", feedCard.modelData.folder)
-                                                      : i18n("Not in a folder")
-                                                id: folderButton
-                                                objectName: "feed-folder"
-                                                icon.name: "folder"
-                                                display: AbstractButton.IconOnly
-                                                enabled: sheet.backendUp
-                                                onClicked: folderMenu.popup(folderButton, 0,
-                                                                             folderButton.height)
-                                                PlasmaComponents3.ToolTip { text: parent.text }
-
-                                                PlasmaComponents3.Menu {
-                                                    id: folderMenu
-
-                                                    PlasmaComponents3.MenuItem {
-                                                        text: i18n("No folder")
-                                                        icon.name: "folder-new"
-                                                        font.bold:
-                                                            (feedCard.modelData.folder || "") === ""
-                                                        onTriggered: sheet.setFolder(
-                                                                        feedCard.modelData, "")
-                                                    }
-                                                    Repeater {
-                                                        model: sheet.folderNames()
-                                                        delegate: PlasmaComponents3.MenuItem {
-                                                            required property var modelData
-
-                                                            text: String(modelData)
-                                                            icon.name: "folder"
-                                                            font.bold:
-                                                                feedCard.modelData.folder
-                                                                === String(modelData)
-                                                            onTriggered: sheet.setFolder(
-                                                                            feedCard.modelData,
-                                                                            String(modelData))
-                                                        }
-                                                    }
-                                                    PlasmaComponents3.MenuSeparator {}
-                                                    PlasmaComponents3.MenuItem {
-                                                        text: i18n("New folder…")
-                                                        icon.name: "folder-new"
-                                                        onTriggered: sheet.editingId =
-                                                                     feedCard.modelData.id
-                                                    }
-                                                }
-                                            }
-
                                             ColumnLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 0
@@ -698,12 +664,13 @@ Item {
                                                               ? Kirigami.Theme.textColor
                                                               : Kirigami.Theme.disabledTextColor)
                                                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.74)
-                                                    font.strikeout: !feedCard.modelData.enabled
                                                     elide: Text.ElideRight
                                                 }
                                                 Text {
                                                     Layout.fillWidth: true
-                                                    text: feedCard.modelData.url
+                                                    text: feedCard.modelData.enabled
+                                                          ? feedCard.modelData.url
+                                                          : i18n("Paused · %1", feedCard.modelData.url)
                                                     color: Kirigami.Theme.disabledTextColor
                                                     font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.66)
                                                     elide: Text.ElideMiddle
@@ -719,47 +686,89 @@ Item {
                                             }
 
                                             PlasmaComponents3.ToolButton {
-                                                text: feedCard.editing ? i18n("Cancel editing")
-                                                                       : i18n("Edit title, address, folder")
-                                                icon.name: feedCard.editing ? "dialog-cancel" : "document-edit"
+                                                id: feedActions
+                                                text: i18n("Actions for %1", sheet.feedLabel(feedCard.modelData))
+                                                icon.name: "overflow-menu"
                                                 display: AbstractButton.IconOnly
-                                                onClicked: sheet.editingId = feedCard.editing
-                                                                    ? 0 : feedCard.modelData.id
-                                                PlasmaComponents3.ToolTip { text: parent.text }
-                                            }
-                                            PlasmaComponents3.ToolButton {
-                                                text: feedCard.modelData.enabled
-                                                      ? i18n("Pause this feed")
-                                                      : i18n("Resume this feed")
-                                                icon.name: feedCard.modelData.enabled
-                                                           ? "media-playback-pause" : "media-playback-start"
-                                                display: AbstractButton.IconOnly
-                                                onClicked: sheet.setEnabled(feedCard.modelData,
-                                                                            !feedCard.modelData.enabled)
-                                                PlasmaComponents3.ToolTip { text: parent.text }
-                                            }
-                                            PlasmaComponents3.ToolButton {
-                                                text: feedCard.confirmDelete
-                                                      ? i18n("Click again to delete this feed")
-                                                      : i18n("Delete this feed")
-                                                icon.name: feedCard.confirmDelete ? "dialog-ok-apply"
-                                                                                  : "edit-delete"
-                                                display: AbstractButton.IconOnly
-                                                onClicked: {
-                                                    if (!feedCard.confirmDelete) {
-                                                        feedCard.confirmDelete = true
-                                                        deleteTimer.restart()
-                                                        return
+                                                enabled: sheet.backendUp
+                                                onClicked: feedMenu.popup(feedActions,
+                                                    feedActions.width - feedMenu.implicitWidth,
+                                                    feedActions.height)
+                                                PlasmaComponents3.ToolTip { text: i18n("Edit, pause, move or delete") }
+
+                                                PlasmaComponents3.Menu {
+                                                    id: feedMenu
+                                                    PlasmaComponents3.MenuItem {
+                                                        text: feedCard.editing ? i18n("Stop Editing") : i18n("Edit…")
+                                                        icon.name: "document-edit"
+                                                        onTriggered: sheet.editingId = feedCard.editing
+                                                                     ? 0 : feedCard.modelData.id
                                                     }
-                                                    deleteTimer.stop()
+                                                    PlasmaComponents3.MenuItem {
+                                                        text: feedCard.modelData.enabled ? i18n("Pause")
+                                                                                         : i18n("Resume")
+                                                        icon.name: feedCard.modelData.enabled
+                                                                   ? "media-playback-pause" : "media-playback-start"
+                                                        onTriggered: sheet.setEnabled(feedCard.modelData,
+                                                                                      !feedCard.modelData.enabled)
+                                                    }
+                                                    PlasmaComponents3.Menu {
+                                                        title: i18n("Move to Folder")
+                                                        icon.name: "folder"
+                                                        PlasmaComponents3.MenuItem {
+                                                            text: i18n("No Folder")
+                                                            font.bold: (feedCard.modelData.folder || "") === ""
+                                                            onTriggered: sheet.setFolder(feedCard.modelData, "")
+                                                        }
+                                                        Repeater {
+                                                            model: sheet.folderNames()
+                                                            delegate: PlasmaComponents3.MenuItem {
+                                                                required property var modelData
+                                                                text: String(modelData)
+                                                                font.bold: feedCard.modelData.folder === String(modelData)
+                                                                onTriggered: sheet.setFolder(feedCard.modelData,
+                                                                                             String(modelData))
+                                                            }
+                                                        }
+                                                        PlasmaComponents3.MenuSeparator {}
+                                                        PlasmaComponents3.MenuItem {
+                                                            text: i18n("New Folder…")
+                                                            onTriggered: sheet.editingId = feedCard.modelData.id
+                                                        }
+                                                    }
+                                                    PlasmaComponents3.MenuSeparator {}
+                                                    PlasmaComponents3.MenuItem {
+                                                        text: i18n("Delete…")
+                                                        icon.name: "edit-delete"
+                                                        onTriggered: feedCard.confirmDelete = true
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Deleting asks once, in place, with the destructive button last.
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: Kirigami.Units.gridUnit * 1.4
+                                            visible: feedCard.confirmDelete
+                                            spacing: Kirigami.Units.smallSpacing
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: i18n("Delete this feed and its articles?")
+                                                color: Kirigami.Theme.textColor
+                                                font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
+                                                wrapMode: Text.WordWrap
+                                            }
+                                            PlasmaComponents3.Button {
+                                                text: i18n("Cancel")
+                                                onClicked: feedCard.confirmDelete = false
+                                            }
+                                            PlasmaComponents3.Button {
+                                                text: i18n("Delete")
+                                                icon.name: "edit-delete"
+                                                onClicked: {
                                                     feedCard.confirmDelete = false
                                                     sheet.deleteFeedRequested(feedCard.modelData.id)
-                                                }
-                                                PlasmaComponents3.ToolTip { text: parent.text }
-                                                Timer {
-                                                    id: deleteTimer
-                                                    interval: 4000
-                                                    onTriggered: feedCard.confirmDelete = false
                                                 }
                                             }
                                         }

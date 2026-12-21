@@ -167,6 +167,9 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
    menu.
 
 ## Chronological History
+- 2026-12-21: Apple-style redesign on `feat/apple-design`: header, rows, split panes and sidebar,
+  reader toolbar, grouped Settings, alert, capsule notice, empty states. Screenshots from a
+  qmltestrunner harness with a scratch DB copy; not yet seen on the live desktop.
 - 2026-12-21: dropped the browser window prototype (needs a browser, not native) and every use of
   `plasmawindowed`: menu entries deleted, `standalone` removed, widget shortcut opens the window.
   A Python-drawn Qt window would need PySide on the user's system, so a store install cannot ship it.

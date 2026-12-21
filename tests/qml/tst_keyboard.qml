@@ -6,7 +6,8 @@ import "../../plasmoid/io.github.infidel.newscurator/contents/ui" as Widget
 // state and records the calls.
 Item {
     id: scene
-    width: 900
+    // Popup size: one pane. The split tests widen the scene themselves.
+    width: 460
     height: 700
 
     // Plasma provides these; components find them through the parent context.
@@ -44,6 +45,7 @@ Item {
         property var prefs: ({})
         property var config: ({ "updateCheck": true, "skippedVersion": "" })
         property var feeds: []
+        property var counts: ({ "unread": 1180, "starred": 4, "all": 1202 })
         property var folders: []
         property var starOverrides: ({})
         property var serverStars: ({})
@@ -85,6 +87,9 @@ Item {
         property int scopeUnread: items.length
 
         function selectedTitle() { return "Unread" }
+        function selectSmart(name) { log("smart", name); view = name }
+        function selectFolder(name) { log("folder", name) }
+        function selectFeed(id) { log("feed", id) }
         function feedIcon(id) { return "" }
         function openItem(id) {
             log("open", id)
@@ -129,6 +134,7 @@ Item {
         when: windowShown
 
         function init() {
+            scene.width = 460
             host.active = false
             applet.confirmMarkAllOpen = applet.addFeedOpen = applet.settingsOpen = false
             applet.readerOpen = false
@@ -279,8 +285,45 @@ Item {
             wait(50)
             var buttons = scene.collect(host.item, (i) => i.hasOwnProperty("display") && i.hasOwnProperty("clicked"), [])
             verify(buttons.length > 20)
-            for (var i = 0; i < buttons.length; ++i)
-                verify(String(buttons[i].text || buttons[i].Accessible.name).length > 0, "unnamed button: " + buttons[i] + " icon " + buttons[i].icon.name + " in " + buttons[i].parent)
+            // Hidden controls are not exposed to a screen reader.
+            for (var i = 0; i < buttons.length; ++i) {
+                if (!buttons[i].visible)
+                    continue
+                verify(String(buttons[i].text || buttons[i].Accessible.name).length > 0,
+                       "unnamed button: " + buttons[i] + " icon " + buttons[i].icon.name
+                       + " in " + buttons[i].parent)
+            }
+        }
+
+        // Beside the list, the article follows the selection and the list keeps the focus.
+        function test_split_view_follows_the_selection() {
+            scene.width = 1200
+            wait(100)
+            press(Qt.Key_Down)
+            press(Qt.Key_Down)
+            wait(300)
+            compare(applet.calls, ["open:2"])
+            verify(applet.readerOpen)
+            press(Qt.Key_Down)
+            wait(300)
+            compare(applet.calls, ["open:2", "open:3"])
+            compare(applet.currentRow, 2, "the list still has the keys")
+            press(Qt.Key_Escape)
+            verify(!applet.readerOpen)
+            press(Qt.Key_Up)
+            compare(applet.currentRow, 1)
+        }
+
+        function test_sidebar_changes_the_source() {
+            scene.width = 1200
+            wait(100)
+            var lists = scene.collect(host.item, (i) => i.Accessible.name === "Sources"
+                                                       && i.hasOwnProperty("keyNavigationEnabled"), [])
+            compare(lists.length, 1)
+            lists[0].forceActiveFocus()
+            press(Qt.Key_Down)
+            press(Qt.Key_Down)
+            compare(applet.calls, ["smart:starred", "smart:all"])
         }
 
         function test_row_label() {

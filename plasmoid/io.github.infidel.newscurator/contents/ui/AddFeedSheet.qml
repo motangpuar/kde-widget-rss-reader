@@ -173,23 +173,23 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: 0.4
+        opacity: 0.3
         MouseArea {
             anchors.fill: parent
             onClicked: sheet.cancelled()
         }
     }
 
-    Rectangle {
+    Kirigami.ShadowedRectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 30)
         implicitHeight: Math.min(parent.height - Kirigami.Units.gridUnit * 2,
                                  cardLayout.implicitHeight + Kirigami.Units.gridUnit * 2)
-        radius: Kirigami.Units.smallSpacing
+        radius: Kirigami.Units.smallSpacing * 3
         color: Kirigami.Theme.backgroundColor
-        border.width: 1
-        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
-                              Kirigami.Theme.textColor.b, 0.15)
+        shadow.size: Kirigami.Units.gridUnit * 1.5
+        shadow.yOffset: 4
+        shadow.color: Qt.rgba(0, 0, 0, 0.3)
 
         ColumnLayout {
             id: cardLayout

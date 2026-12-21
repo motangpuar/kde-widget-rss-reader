@@ -112,6 +112,10 @@ Item {
         event.accepted = true
     }
 
+    // The reader replaces the list in one pane and offers a way back; beside the list it does not.
+    property bool showBack: true
+    property string backLabel: i18n("Back")
+
     signal closed()
     signal starToggled(int id, bool starred)
     signal openExternal(string url)
@@ -169,34 +173,31 @@ Item {
             spacing: Kirigami.Units.smallSpacing / 2
 
             PlasmaComponents3.ToolButton {
-                text: i18n("Back to list")
+                visible: reader.showBack
                 icon.name: "go-previous"
-                display: AbstractButton.IconOnly
+                text: reader.backLabel
+                display: AbstractButton.TextBesideIcon
+                Accessible.name: i18n("Back to %1", reader.backLabel)
+                contentItem: RowLayout {
+                    spacing: 0
+                    Kirigami.Icon {
+                        source: "go-previous"
+                        color: reader.starAccent
+                        isMask: true
+                        implicitWidth: Kirigami.Units.iconSizes.small
+                        implicitHeight: implicitWidth
+                    }
+                    Text {
+                        text: reader.backLabel
+                        color: reader.starAccent
+                        font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.8)
+                    }
+                }
                 onClicked: reader.closed()
-                PlasmaComponents3.ToolTip { text: parent.text }
+                PlasmaComponents3.ToolTip { text: i18n("Back to the list (Esc)") }
             }
 
-            // The header names the source and shows its favicon, so the reader says where the
-            // article came from without a trip back to the list.
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Math.round(Kirigami.Units.smallSpacing * 0.6)
-
-                Kirigami.Icon {
-                    source: reader.feedIcon.length > 0 ? reader.feedIcon : "application-rss+xml"
-                    implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.8)
-                    implicitHeight: implicitWidth
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: reader.feedTitle
-                    color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.75)
-                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.72)
-                    elide: Text.ElideRight
-                }
-            }
+            Item { Layout.fillWidth: true }
 
             PlasmaComponents3.ToolButton {
                 text: reader.article && reader.article.starred === 1 ? i18n("Remove star")
@@ -212,45 +213,41 @@ Item {
                 }
                 enabled: !!reader.article
                 onClicked: reader.starToggled(reader.article.id, reader.article.starred === 1)
-                PlasmaComponents3.ToolTip { text: parent.text }
+                PlasmaComponents3.ToolTip { text: parent.text + " (S)" }
             }
-            PlasmaComponents3.ToolButton {
-                text: i18n("Re-extract full article")
-                icon.name: "view-refresh"
-                display: AbstractButton.IconOnly
-                enabled: !!reader.article
-                onClicked: reader.reextractRequested()
-                PlasmaComponents3.ToolTip { text: parent.text }
-            }
-            PlasmaComponents3.ToolButton {
-                text: i18n("Smaller text")
-                visible: !reader.compactMode
-                icon.name: "format-font-size-less"
-                display: AbstractButton.IconOnly
-                onClicked: reader.fontScaleChanged(-10)
-                PlasmaComponents3.ToolTip { text: parent.text }
-            }
-            PlasmaComponents3.ToolButton {
-                text: i18n("Larger text")
-                visible: !reader.compactMode
-                icon.name: "format-font-size-more"
-                display: AbstractButton.IconOnly
-                onClicked: reader.fontScaleChanged(10)
-                PlasmaComponents3.ToolTip { text: parent.text }
-            }
-            // Kept last: it is the least used control but the only way to reach the other four.
+
+            // One menu for how the article looks, as Safari's Aa button.
             PlasmaComponents3.ToolButton {
                 id: lookButton
                 objectName: "look-button"
-                icon.name: "preferences-desktop-font"
-                text: i18n("Text")
-                display: reader.compactMode ? AbstractButton.IconOnly
-                                            : AbstractButton.TextBesideIcon
-                onClicked: lookMenu.popup(lookButton, 0, lookButton.height)
-                PlasmaComponents3.ToolTip { text: i18n("Text appearance") }
+                text: i18n("Text appearance")
+                display: AbstractButton.IconOnly
+                onClicked: lookMenu.popup(lookButton, lookButton.width - lookMenu.implicitWidth,
+                                          lookButton.height)
+                PlasmaComponents3.ToolTip { text: parent.text }
+                contentItem: Text {
+                    text: "Aa"
+                    color: reader.readFg
+                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.85)
+                    font.weight: Font.DemiBold
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
 
                 PlasmaComponents3.Menu {
                     id: lookMenu
+
+                    PlasmaComponents3.MenuItem {
+                        text: i18n("Larger Text")
+                        icon.name: "format-font-size-more"
+                        onTriggered: reader.fontScaleChanged(10)
+                    }
+                    PlasmaComponents3.MenuItem {
+                        text: i18n("Smaller Text")
+                        icon.name: "format-font-size-less"
+                        onTriggered: reader.fontScaleChanged(-10)
+                    }
+                    PlasmaComponents3.MenuSeparator {}
 
                     // Each group is a submenu: a Menu nested in a Menu shows its title and icon
                     // on the parent row, so the group labels carry icons too.
@@ -348,16 +345,22 @@ Item {
                             }
                         }
                     }
-                }
-            }
 
-            PlasmaComponents3.ToolButton {
-                text: i18n("Open in a window")
-                visible: !reader.windowed
-                icon.name: "window-new"
-                display: AbstractButton.IconOnly
-                onClicked: reader.openWindowRequested()
-                PlasmaComponents3.ToolTip { text: parent.text }
+                    PlasmaComponents3.MenuSeparator {}
+                    PlasmaComponents3.MenuItem {
+                        text: i18n("Reload Full Article")
+                        icon.name: "view-refresh"
+                        enabled: !!reader.article
+                        onTriggered: reader.reextractRequested()
+                    }
+                    PlasmaComponents3.MenuItem {
+                        text: i18n("Open in Window")
+                        icon.name: "window-new"
+                        visible: !reader.windowed
+                        height: visible ? implicitHeight : 0
+                        onTriggered: reader.openWindowRequested()
+                    }
+                }
             }
 
             PlasmaComponents3.ToolButton {
@@ -366,7 +369,7 @@ Item {
                 display: AbstractButton.IconOnly
                 enabled: !!reader.article && !!reader.article.url
                 onClicked: reader.openExternal(reader.article.url)
-                PlasmaComponents3.ToolTip { text: parent.text }
+                PlasmaComponents3.ToolTip { text: parent.text + " (B)" }
             }
         }
 
@@ -403,6 +406,32 @@ Item {
                 width: reader.columnWidth
                 spacing: Math.round(reader.bodyFontSize * 0.95 * reader.lineHeightPercent / 160)
 
+                // Where the article comes from, above the title, as Apple News does.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: reader.feedTitle.length > 0
+                    spacing: Kirigami.Units.smallSpacing
+                    Image {
+                        id: sourceIcon
+                        visible: status === Image.Ready
+                        source: reader.feedIcon
+                        sourceSize.width: Math.round(reader.bodyFontSize * 1.05)
+                        sourceSize.height: Math.round(reader.bodyFontSize * 1.05)
+                        Layout.preferredWidth: Math.round(reader.bodyFontSize * 1.05)
+                        Layout.preferredHeight: Math.round(reader.bodyFontSize * 1.05)
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: reader.feedTitle.toUpperCase()
+                        color: reader.starAccent
+                        font.family: Kirigami.Theme.defaultFont.family
+                        font.pixelSize: Math.round(reader.bodyFontSize * 0.72)
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.6
+                        elide: Text.ElideRight
+                    }
+                }
+
                 Text {
                     Layout.fillWidth: true
                     text: reader.article ? reader.article.title : ""
@@ -436,13 +465,7 @@ Item {
                     wrapMode: Text.WordWrap
                 }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Kirigami.Units.smallSpacing
-                    Layout.bottomMargin: Kirigami.Units.smallSpacing
-                    implicitHeight: 1
-                    color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.15)
-                }
+                Item { implicitHeight: Kirigami.Units.smallSpacing }
 
                 Repeater {
                     model: reader.article && reader.article.blocks ? reader.article.blocks : []
@@ -519,7 +542,7 @@ Item {
         color: reader.readFg
         font.family: reader.bodyFamily
         font.bold: true
-        font.pixelSize: Math.round(reader.bodyFontSize * (block.level <= 2 ? 1.45 : 1.2))
+        font.pixelSize: Math.round(reader.bodyFontSize * (block.level <= 2 ? 1.3 : 1.12))
         wrapMode: Text.Wrap
         topPadding: reader.bodyFontSize * 0.4
     }
