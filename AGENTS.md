@@ -131,6 +131,7 @@ docs/{ARCHITECTURE,API,DEVELOPMENT}.md   developer and operator docs
 backend/knewsd/{config,db,feeds,readability,fetch,api,__main__}.py
 plasmoid/io.github.infidel.newscurator/contents/backend/{bootstrap.sh,knewsd.pyz}
 backend/tests/
+tests/qml/                              # qmltestrunner: keys, focus, accessible names
 plasmoid/io.github.infidel.newscurator/  # KPackage root (metadata.json + contents/)
 systemd/knewsd.service
 icons/                                  # theme icons installed to hicolor
@@ -150,6 +151,15 @@ LICENSE
   retry poll exists only as a fallback for a slow backend.
 - **`onBackendPortChanged` reloads only when the widget is not `backendUp`**: the endpoint line
   arrives right after the first successful sync, so reloading there repainted identical rows.
+
+## Keyboard and accessibility (QML)
+- Keys bubble: `ArticleList` and `ReaderView` handle their own, `MainView.handleKey` takes the rest,
+  `goBack()` undoes one level per `Esc` and returns false when nothing is open, so Plasma closes
+  the popup. Text fields keep their letters.
+- `MainView.takeFocus()` is the only place that decides where the focus goes after a view change.
+- The current list row holds the focus; a screen reader reads a row only then.
+- An icon-only button sets `text`: that is its accessible name. The tooltip shows `parent.text`.
+- A new key goes in three places: the handler, the README table, *Settings → Keyboard*.
 
 ## Rules
 - Backend must stay stdlib-only (host is an immutable OS; no pip installs).

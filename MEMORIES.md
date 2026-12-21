@@ -167,6 +167,9 @@ plus four driver scenarios (validate, bulk, export, delete) verified under the o
    menu.
 
 ## Chronological History
+- 2026-12-20: keyboard control and screen reader names, tests in `tests/qml` (part of
+  `ci-local.sh`). AT-SPI tree read from an isolated `plasmawindowed`. Untested: Orca speech, focus
+  when the real popup opens.
 
 - 2026-12-20 window mode rebuilt: `NewsWindow.qml` (a QtQuick `Window` owned by the applet root)
   replaces the `plasmawindowed` process, the `pgrep` probe and `/api/window-state`. The view moved to

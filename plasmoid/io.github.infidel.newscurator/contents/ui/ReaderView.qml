@@ -61,6 +61,57 @@ Item {
     property var prefs: ({})
     readonly property var fonts: Typography.fontChoices(Qt.fontFamilies())
 
+    signal adjacentRequested(int step)
+
+    function takeFocus() {
+        flick.forceActiveFocus()
+    }
+
+    function scrollBy(distance) {
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height,
+                                              flick.contentY + distance))
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier))
+            return
+        var zoom = event.key === Qt.Key_Plus || event.key === Qt.Key_Equal ? 10
+                 : event.key === Qt.Key_Minus ? -10 : 0
+        if (zoom !== 0) {
+            reader.fontScaleChanged(zoom)
+            event.accepted = true
+            return
+        }
+        if (event.modifiers & Qt.ControlModifier)
+            return
+        var line = reader.bodyFontSize * 4
+        var page = flick.height * 0.9
+        switch (event.key) {
+        case Qt.Key_Down: scrollBy(line); break
+        case Qt.Key_Up: scrollBy(-line); break
+        case Qt.Key_Space: scrollBy(event.modifiers & Qt.ShiftModifier ? -page : page); break
+        case Qt.Key_PageDown: scrollBy(page); break
+        case Qt.Key_PageUp: scrollBy(-page); break
+        case Qt.Key_Home: flick.contentY = 0; break
+        case Qt.Key_End: scrollBy(flick.contentHeight); break
+        case Qt.Key_J:
+        case Qt.Key_Right: reader.adjacentRequested(1); break
+        case Qt.Key_K:
+        case Qt.Key_Left: reader.adjacentRequested(-1); break
+        case Qt.Key_Backspace: reader.closed(); break
+        case Qt.Key_S:
+            if (reader.article)
+                reader.starToggled(reader.article.id, reader.article.starred === 1)
+            break
+        case Qt.Key_B:
+            if (reader.article && reader.article.url)
+                reader.openExternal(reader.article.url)
+            break
+        default: return
+        }
+        event.accepted = true
+    }
+
     signal closed()
     signal starToggled(int id, bool starred)
     signal openExternal(string url)
@@ -118,10 +169,11 @@ Item {
             spacing: Kirigami.Units.smallSpacing / 2
 
             PlasmaComponents3.ToolButton {
+                text: i18n("Back to list")
                 icon.name: "go-previous"
                 display: AbstractButton.IconOnly
                 onClicked: reader.closed()
-                PlasmaComponents3.ToolTip { text: i18n("Back to list") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
 
             // The header names the source and shows its favicon, so the reader says where the
@@ -147,6 +199,8 @@ Item {
             }
 
             PlasmaComponents3.ToolButton {
+                text: reader.article && reader.article.starred === 1 ? i18n("Remove star")
+                                                                     : i18n("Add star")
                 display: AbstractButton.IconOnly
                 contentItem: Text {
                     readonly property bool on: !!reader.article && reader.article.starred === 1
@@ -158,28 +212,31 @@ Item {
                 }
                 enabled: !!reader.article
                 onClicked: reader.starToggled(reader.article.id, reader.article.starred === 1)
-                PlasmaComponents3.ToolTip { text: i18n("Toggle star") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
             PlasmaComponents3.ToolButton {
+                text: i18n("Re-extract full article")
                 icon.name: "view-refresh"
                 display: AbstractButton.IconOnly
                 enabled: !!reader.article
                 onClicked: reader.reextractRequested()
-                PlasmaComponents3.ToolTip { text: i18n("Re-extract full article") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
             PlasmaComponents3.ToolButton {
+                text: i18n("Smaller text")
                 visible: !reader.compactMode
                 icon.name: "format-font-size-less"
                 display: AbstractButton.IconOnly
                 onClicked: reader.fontScaleChanged(-10)
-                PlasmaComponents3.ToolTip { text: i18n("Smaller text") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
             PlasmaComponents3.ToolButton {
+                text: i18n("Larger text")
                 visible: !reader.compactMode
                 icon.name: "format-font-size-more"
                 display: AbstractButton.IconOnly
                 onClicked: reader.fontScaleChanged(10)
-                PlasmaComponents3.ToolTip { text: i18n("Larger text") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
             // Kept last: it is the least used control but the only way to reach the other four.
             PlasmaComponents3.ToolButton {
@@ -295,19 +352,21 @@ Item {
             }
 
             PlasmaComponents3.ToolButton {
+                text: i18n("Open in a window")
                 visible: !reader.windowed
                 icon.name: "window-new"
                 display: AbstractButton.IconOnly
                 onClicked: reader.openWindowRequested()
-                PlasmaComponents3.ToolTip { text: i18n("Open in a window") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
 
             PlasmaComponents3.ToolButton {
+                text: i18n("Open in browser")
                 icon.name: "internet-services"
                 display: AbstractButton.IconOnly
                 enabled: !!reader.article && !!reader.article.url
                 onClicked: reader.openExternal(reader.article.url)
-                PlasmaComponents3.ToolTip { text: i18n("Open in browser") }
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
         }
 
@@ -324,6 +383,9 @@ Item {
 
         Flickable {
             id: flick
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Document
+            Accessible.name: reader.article ? reader.article.title : i18n("Loading article…")
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -344,6 +406,8 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: reader.article ? reader.article.title : ""
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
                     color: reader.readFg
                     font.family: reader.bodyFamily
                     font.pixelSize: Math.round(reader.bodyFontSize * 1.85)
@@ -433,6 +497,9 @@ Item {
         width: parent ? parent.width : 0
         textFormat: Text.StyledText
         text: Api.runsToStyledText(block.runs, reader.readLink)
+        // Without these a screen reader would read the markup.
+        Accessible.role: Accessible.Paragraph
+        Accessible.name: Api.plainText(block.runs)
         color: reader.readFg
         font.family: reader.bodyFamily
         font.pixelSize: reader.bodyFontSize
@@ -447,6 +514,8 @@ Item {
         width: parent ? parent.width : 0
         text: block.text || ""
         textFormat: Text.PlainText
+        Accessible.role: Accessible.Heading
+        Accessible.name: text
         color: reader.readFg
         font.family: reader.bodyFamily
         font.bold: true
@@ -473,6 +542,8 @@ Item {
 
             Image {
                 id: imageItem
+                Accessible.role: Accessible.Graphic
+                Accessible.name: block.alt || block.caption || i18n("Image without a description")
                 anchors.fill: parent
                 anchors.margins: 1
                 source: block.src || ""
@@ -518,6 +589,8 @@ Item {
                     Layout.fillWidth: true
                     textFormat: Text.StyledText
                     text: Api.runsToStyledText(modelData, reader.readLink)
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: Api.plainText(modelData)
                     color: reader.readFg
                     font.family: reader.bodyFamily
                     font.pixelSize: reader.bodyFontSize
@@ -545,6 +618,8 @@ Item {
             Layout.fillWidth: true
             textFormat: Text.StyledText
             text: Api.runsToStyledText(block.runs, reader.readLink)
+            Accessible.role: Accessible.Paragraph
+            Accessible.name: Api.plainText(block.runs)
             color: Qt.rgba(reader.readFg.r, reader.readFg.g, reader.readFg.b, 0.85)
             font.family: reader.bodyFamily
             font.italic: true

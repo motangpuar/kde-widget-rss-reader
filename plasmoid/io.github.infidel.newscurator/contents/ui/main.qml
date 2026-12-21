@@ -62,6 +62,8 @@ PlasmoidItem {
     property var items: []
     property int totalItems: 0
     property bool moreItems: false
+    // Row the keyboard is on. It lives here so the popup, the window and the reader agree on it.
+    property int currentRow: 0
     property bool loadingItems: false
     // The query the rows on screen belong to, and the one a request is out for. A list refresh
     // for the same view must not blank the pane (that is the startup blink); only a real
@@ -679,6 +681,7 @@ PlasmoidItem {
                 // Real navigation: the old rows belong to another feed or search term.
                 items = []
                 totalItems = 0
+                currentRow = 0
             }
         } else {
             if (loadingItems || !moreItems || items.length === 0 || query !== shownQuery)
@@ -750,8 +753,30 @@ PlasmoidItem {
         loadItems(true)
     }
 
+    // Opens the article before or after the current one. A reload can drop the open article from the
+    // unread view; the row it had then holds its successor.
+    function openAdjacent(step) {
+        var row = -1
+        for (var i = 0; i < items.length; ++i) {
+            if (items[i].id === currentItemId)
+                row = i
+        }
+        var target = row >= 0 ? row + step : (step > 0 ? currentRow : currentRow - 1)
+        if (target >= items.length - 5)
+            loadMore()
+        if (target < 0 || target >= items.length) {
+            showNotice(step > 0 ? i18n("This is the last article") : i18n("This is the first article"))
+            return
+        }
+        openItem(items[target].id)
+    }
+
     function openItem(id) {
         currentItemId = id
+        for (var i = 0; i < items.length; ++i) {
+            if (items[i].id === id)
+                currentRow = i
+        }
         if ((prefs.open_external | 0) === 1) {
             var row = itemById(id)
             if (row && row.url)
@@ -1167,6 +1192,7 @@ PlasmoidItem {
 
         Loader {
             anchors.fill: parent
+            focus: true
             active: !root.windowOpen
             sourceComponent: MainView {
                 applet: root

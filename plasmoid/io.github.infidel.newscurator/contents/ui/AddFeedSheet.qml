@@ -22,6 +22,9 @@ Item {
     property bool validationOk: false
     readonly property bool pickerOpen: opmlDialog.visible
 
+    Accessible.role: Accessible.Dialog
+    Accessible.name: i18n("Follow a site")
+
     signal accepted(string url, string folder)
     signal spinnerRequested(bool on)
     signal cancelled()
@@ -217,6 +220,7 @@ Item {
                 PlasmaComponents3.TextField {
                     id: urlField
                     Layout.fillWidth: true
+                    Accessible.name: i18n("Site or feed address")
                     placeholderText: "lwn.net, arstechnica.com, https://…/rss.xml"
                     focus: true
                     onAccepted: sheet.discover()
@@ -265,6 +269,25 @@ Item {
                         model: sheet.candidates
                         delegate: Rectangle {
                             id: rowItem
+
+                            function choose() {
+                                sheet.selectedUrl = modelData.url
+                                sheet.message = modelData.existing ? i18n("Already in your feeds.")
+                                                                   : (modelData.title || modelData.url)
+                            }
+
+                            activeFocusOnTab: true
+                            border.width: activeFocus ? 2 : 0
+                            border.color: Kirigami.Theme.focusColor
+                            Keys.onSpacePressed: choose()
+                            Keys.onReturnPressed: choose()
+                            Keys.onEnterPressed: choose()
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: modelData.title || modelData.url
+                            Accessible.description: modelData.existing ? i18n("Already followed") : ""
+                            Accessible.checkable: true
+                            Accessible.checked: sheet.selectedUrl === modelData.url
+                            Accessible.onPressAction: choose()
                             Layout.fillWidth: true
                             implicitHeight: rowLayout.implicitHeight + Kirigami.Units.smallSpacing
                             color: sheet.selectedUrl === modelData.url
@@ -321,13 +344,7 @@ Item {
 
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: {
-                                    sheet.selectedUrl = modelData.url
-                                    if (modelData.existing)
-                                        sheet.message = i18n("Already in your feeds.")
-                                    else
-                                        sheet.message = modelData.title || modelData.url
-                                }
+                                onClicked: rowItem.choose()
                             }
                         }
                     }

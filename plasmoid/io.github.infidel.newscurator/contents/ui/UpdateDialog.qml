@@ -21,6 +21,10 @@ Item {
     property bool loading: false
     property string errorText: ""
 
+    Accessible.role: Accessible.Dialog
+    Accessible.name: i18n("News Curator %1", dialog.version)
+    onVisibleChanged: if (visible) openButton.forceActiveFocus()
+
     signal openRequested()
     signal skipRequested()
     signal dismissed()
@@ -79,10 +83,11 @@ Item {
                     elide: Text.ElideRight
                 }
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Close")
                     icon.name: "dialog-cancel"
                     display: AbstractButton.IconOnly
                     onClicked: dialog.dismissed()
-                    PlasmaComponents3.ToolTip { text: i18n("Close") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
             }
 
@@ -180,6 +185,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
                 PlasmaComponents3.Button {
+                    id: openButton
                     text: i18n("Open release page")
                     icon.name: "cloud-download"
                     onClicked: dialog.openRequested()

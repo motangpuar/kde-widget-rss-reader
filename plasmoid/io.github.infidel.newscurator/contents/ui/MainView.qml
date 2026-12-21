@@ -6,7 +6,7 @@ import org.kde.plasma.components as PlasmaComponents3
 
 // Everything the user sees: list, reader, sheets and notices. The popup or the window hosts it, one
 // at a time. All state lives in the applet root, so moving the view keeps the feed and the article.
-Item {
+FocusScope {
     id: mainView
 
     required property var applet
@@ -15,6 +15,78 @@ Item {
 
     // A file dialog goes away with the view that opened it.
     Component.onDestruction: applet.filePickerOpen = false
+
+    // -------------------------------------------------------------- keyboard
+    readonly property bool sheetOpen: applet.confirmMarkAllOpen || applet.updateDialogOpen
+                                      || applet.addFeedOpen || applet.settingsOpen
+
+    // Sheets focus their own first control. Everything else starts on the article or the list.
+    function takeFocus() {
+        if (sheetOpen || list.searchFocused)
+            return
+        if (applet.readerOpen)
+            reader.takeFocus()
+        else
+            list.takeFocus()
+    }
+
+    // Plasma focuses the first header button when the popup opens, so claim the focus after it.
+    onActiveFocusChanged: if (activeFocus) Qt.callLater(takeFocus)
+    onSheetOpenChanged: if (!sheetOpen) Qt.callLater(takeFocus)
+    Component.onCompleted: Qt.callLater(takeFocus)
+
+    Connections {
+        target: mainView.applet
+        function onReaderOpenChanged() { Qt.callLater(mainView.takeFocus) }
+    }
+
+    // One level per press. False when nothing is open, so Plasma closes the popup.
+    function goBack() {
+        if (applet.confirmMarkAllOpen)
+            applet.confirmMarkAllOpen = false
+        else if (applet.updateDialogOpen)
+            applet.updateDialogOpen = false
+        else if (applet.addFeedOpen)
+            applet.addFeedOpen = false
+        else if (applet.settingsOpen)
+            applet.settingsOpen = false
+        else if (applet.readerOpen)
+            applet.readerOpen = false
+        else if (list.searchShown)
+            list.closeSearch()
+        else
+            return false
+        return true
+    }
+
+    // Keys that the focused control did not use arrive here. Text fields keep their letters.
+    function handleKey(event) {
+        if (event.key === Qt.Key_Escape)
+            return goBack()
+        if (sheetOpen)
+            return false
+        var plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+        if (event.matches(StandardKey.Find) || (plain && event.key === Qt.Key_Slash)) {
+            applet.readerOpen = false
+            list.openSearch()
+        } else if (event.matches(StandardKey.Undo) && applet.undoMarkAll !== null) {
+            applet.undoMarkAllRead()
+        } else if (event.matches(StandardKey.New)) {
+            applet.addFeedFolder = ""
+            applet.addFeedOpen = true
+        } else if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_Comma) {
+            applet.settingsOpen = true
+        } else if (event.matches(StandardKey.Refresh) || (plain && event.key === Qt.Key_R)) {
+            applet.startRefresh()
+        } else if (event.modifiers === Qt.ShiftModifier && event.key === Qt.Key_A
+                   && !applet.readerOpen) {
+            applet.requestMarkAll()
+        } else {
+            return false
+        }
+        return true
+    }
+    Keys.onPressed: (event) => event.accepted = handleKey(event)
 
     Rectangle {
         anchors.fill: parent
@@ -26,6 +98,8 @@ Item {
         anchors.fill: parent
         anchors.margins: 1
         spacing: 0
+        // Tab must stay inside an open sheet.
+        enabled: !mainView.sheetOpen
 
         // One pane at a time: the reader replaces the list at every widget size. A side-by-side
         // split broke down as soon as the widget was resized (both panes fought over the width
@@ -61,6 +135,9 @@ Item {
             selectedFolder: applet.selectedFolder
             feeds: applet.feeds
             folders: applet.folders
+            currentRow: applet.currentRow
+            onRowMoved: (index) => applet.currentRow = index
+            onReadToggled: (id, read) => applet.setRead(id, !read)
             onItemActivated: (id) => applet.openItem(id)
             onStarToggled: (id, starred) => applet.toggleStar(id, starred)
             onViewRequested: (name) => { applet.view = name; applet.loadItems(true) }
@@ -106,6 +183,7 @@ Item {
             feedTitle: applet.article ? (applet.article.feed_title || "") : ""
             feedIcon: applet.article ? applet.feedIcon(applet.article.feed_id) : ""
             onClosed: applet.readerOpen = false
+            onAdjacentRequested: (step) => applet.openAdjacent(step)
             onStarToggled: (id, starred) => applet.toggleStar(id, starred)
             onOpenExternal: (url) => Qt.openUrlExternally(url)
             onReextractRequested: applet.reextractCurrent()
@@ -244,6 +322,16 @@ Item {
         border.color: Kirigami.Theme.textColor
         opacity: applet.notice.length > 0 ? 0.97 : 0
         visible: opacity > 0
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: applet.notice
+
+        Connections {
+            target: mainView.applet
+            function onNoticeChanged() {
+                if (mainView.applet.notice.length > 0)
+                    noticeBar.Accessible.announce(mainView.applet.notice)
+            }
+        }
 
         shadow.size: Kirigami.Units.gridUnit
         shadow.yOffset: 2
@@ -284,7 +372,8 @@ Item {
                 icon.name: "window-close"
                 display: AbstractButton.IconOnly
                 onClicked: applet.notice = ""
-                PlasmaComponents3.ToolTip { text: i18n("Dismiss") }
+                text: i18n("Dismiss")
+                PlasmaComponents3.ToolTip { text: parent.text }
             }
         }
     }

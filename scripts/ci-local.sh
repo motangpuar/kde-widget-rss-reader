@@ -72,6 +72,16 @@ else
     printf '  skipped: qmllint is not installed\n'
 fi
 
+step "qml keyboard tests"
+QMLTEST=$(command -v qmltestrunner || command -v /usr/lib/qt6/bin/qmltestrunner || true)
+if [ -n "$QMLTEST" ] && [ -d /usr/lib/qt6/qml/org/kde/plasma/components ]; then
+    QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen timeout 120 "$QMLTEST" -input tests/qml 2>&1 \
+        | grep -E '^(FAIL|   Loc|Totals)'
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "error: qml keyboard tests failed" >&2; exit 1; }
+else
+    printf '  skipped: qmltestrunner or the Plasma components are not installed\n'
+fi
+
 step "qml root handlers"
 # qmllint does not flag a handler that is declared twice on the root object, and that is a hard
 # runtime error ("Property value set multiple times") that only shows up on a fresh widget load.

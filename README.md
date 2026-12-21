@@ -86,6 +86,27 @@ The first refresh starts immediately. Articles appear as each feed answers.
 | List text size | *Settings → Reading*, first row |
 | Backend status or a new release | the strip above the list, visible only when it has something to report |
 
+### Keyboard
+
+| Key | Action |
+|---|---|
+| `Up`, `Down` or `K`, `J` | move in the list; `Page Up`, `Page Down`, `Home`, `End` also work |
+| `Enter` or `Space` | open the article |
+| `Right`, `Left` or `J`, `K` | next or previous article, in the reader |
+| `Space`, `Shift+Space` | scroll a page, in the reader; `Up` and `Down` scroll a few lines |
+| `+`, `-` | text size, in the reader |
+| `S` | star |
+| `M` | mark read or unread, in the list |
+| `B` | open in the browser |
+| `/` or `Ctrl+F` | search |
+| `R` or `F5` | refresh |
+| `Shift+A`, `Ctrl+Z` | mark everything here read, undo it while the notice shows |
+| `Ctrl+N`, `Ctrl+,` | add a feed, open the settings |
+| `Esc` | go back one level; with nothing open it closes the popup |
+
+*Settings → Keyboard* shows the same list. Rows, buttons, sheets and notices have names and roles
+for screen readers.
+
 ## Widget vs Window Mode
 
 | Action | | 

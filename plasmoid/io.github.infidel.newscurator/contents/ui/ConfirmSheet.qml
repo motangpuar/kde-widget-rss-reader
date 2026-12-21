@@ -14,6 +14,10 @@ Item {
     property string confirmLabel: ""
     property string confirmIcon: "dialog-ok-apply"
 
+    Accessible.role: Accessible.Dialog
+    Accessible.name: sheet.title
+    onVisibleChanged: if (visible) confirmButton.forceActiveFocus()
+
     signal confirmed()
     signal cancelled()
 
@@ -89,6 +93,7 @@ Item {
                     onClicked: sheet.cancelled()
                 }
                 PlasmaComponents3.Button {
+                    id: confirmButton
                     text: sheet.confirmLabel
                     icon.name: sheet.confirmIcon
                     onClicked: sheet.confirmed()

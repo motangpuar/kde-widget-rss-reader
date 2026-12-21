@@ -24,6 +24,7 @@ Window {
 
     MainView {
         anchors.fill: parent
+        focus: true
         applet: window.applet
         windowed: true
     }

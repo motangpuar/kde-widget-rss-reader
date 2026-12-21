@@ -28,6 +28,42 @@ Item {
     property string socketPath: ""
     property string backendEndpoint: ""
 
+    Accessible.role: Accessible.Dialog
+    Accessible.name: i18n("Settings")
+
+    // Tab reaches controls below the fold, so the page follows the focus.
+    readonly property Item focusedItem: Window.activeFocusItem
+    onFocusedItemChanged: {
+        var page = scroll.contentItem
+        var item = focusedItem
+        while (item && item !== page.contentItem)
+            item = item.parent
+        if (!visible || !item)
+            return
+        var top = focusedItem.mapToItem(page.contentItem, 0, 0).y
+        var margin = Kirigami.Units.gridUnit
+        if (top - margin < page.contentY)
+            scrollTo(top - margin)
+        else if (top + focusedItem.height + margin > page.contentY + page.height)
+            scrollTo(top + focusedItem.height + margin - page.height)
+    }
+
+    function scrollTo(y) {
+        var page = scroll.contentItem
+        page.contentY = Math.max(0, Math.min(page.contentHeight - page.height, y))
+    }
+
+    Keys.onPressed: (event) => {
+        var page = scroll.contentItem
+        if (event.key === Qt.Key_PageDown)
+            scrollTo(page.contentY + page.height * 0.9)
+        else if (event.key === Qt.Key_PageUp)
+            scrollTo(page.contentY - page.height * 0.9)
+        else
+            return
+        event.accepted = true
+    }
+
     signal closed()
     signal backendSettingsChanged(string mode, int port, string path)
     // "restart" | "stop": the widget owns the daemon's lifetime, so the sheet only asks.
@@ -166,7 +202,14 @@ Item {
 
     property var feedGroups: buildGroups()
 
-    onVisibleChanged: if (!visible) { editingId = 0; feedStatus = "" }
+    onVisibleChanged: {
+        if (visible) {
+            closeButton.forceActiveFocus()
+        } else {
+            editingId = 0
+            feedStatus = ""
+        }
+    }
 
     function addressLines() {
         var raw = urlsArea.text.split(/[\s,]+/)
@@ -341,6 +384,8 @@ Item {
         property string summary: ""
         default property alias body: sectionColumn.data
 
+        Accessible.role: Accessible.Grouping
+        Accessible.name: title
         Layout.fillWidth: true
         implicitHeight: sectionColumn.implicitHeight + Kirigami.Units.gridUnit * 1.2
         radius: Kirigami.Units.smallSpacing + 2
@@ -428,6 +473,7 @@ Item {
                     elide: Text.ElideRight
                 }
                 PlasmaComponents3.Button {
+                    id: closeButton
                     text: i18n("Close")
                     icon.name: "window-close"
                     onClicked: sheet.closed()
@@ -467,6 +513,7 @@ Item {
                                 elide: Text.ElideRight
                             }
                             PlasmaComponents3.ToolButton {
+                                text: i18n("Smaller text")
                                 icon.name: "format-font-size-less"
                                 display: AbstractButton.IconOnly
                                 enabled: sheet.pref("list_scale", 100) > 80
@@ -474,7 +521,7 @@ Item {
                                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
                                 onClicked: sheet.prefChanged("list_scale",
                                     Math.max(80, sheet.pref("list_scale", 100) - 10))
-                                PlasmaComponents3.ToolTip { text: i18n("Smaller text") }
+                                PlasmaComponents3.ToolTip { text: parent.text }
                             }
                             Text {
                                 text: i18n("%1%", sheet.pref("list_scale", 100))
@@ -484,6 +531,7 @@ Item {
                                 Layout.preferredWidth: Math.round(Kirigami.Units.gridUnit * 1.8)
                             }
                             PlasmaComponents3.ToolButton {
+                                text: i18n("Bigger text")
                                 icon.name: "format-font-size-more"
                                 display: AbstractButton.IconOnly
                                 enabled: sheet.pref("list_scale", 100) < 160
@@ -491,7 +539,7 @@ Item {
                                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
                                 onClicked: sheet.prefChanged("list_scale",
                                     Math.min(160, sheet.pref("list_scale", 100) + 10))
-                                PlasmaComponents3.ToolTip { text: i18n("Bigger text") }
+                                PlasmaComponents3.ToolTip { text: parent.text }
                             }
                         }
                         ToggleBox {
@@ -544,15 +592,14 @@ Item {
                                       }
                                       Item { Layout.fillWidth: true }
                                       PlasmaComponents3.ToolButton {
+                                          text: group.modelData.name.length > 0
+                                                ? i18n("Add a feed to %1", group.modelData.name)
+                                                : i18n("Add a feed without a folder")
                                           icon.name: "list-add"
                                           display: AbstractButton.IconOnly
                                           enabled: sheet.backendUp
                                           onClicked: sheet.addFeedRequested(group.modelData.name)
-                                          PlasmaComponents3.ToolTip {
-                                              text: group.modelData.name.length > 0
-                                                    ? i18n("Add a feed to %1", group.modelData.name)
-                                                    : i18n("Add a feed without a folder")
-                                          }
+                                          PlasmaComponents3.ToolTip { text: parent.text }
                                       }
                                 }
 
@@ -591,6 +638,9 @@ Item {
 
                                             // Folder picker: one click, no dragging, no multi-select.
                                             PlasmaComponents3.ToolButton {
+                                                text: (feedCard.modelData.folder || "").length > 0
+                                                      ? i18n("Folder: %1", feedCard.modelData.folder)
+                                                      : i18n("Not in a folder")
                                                 id: folderButton
                                                 objectName: "feed-folder"
                                                 icon.name: "folder"
@@ -598,11 +648,7 @@ Item {
                                                 enabled: sheet.backendUp
                                                 onClicked: folderMenu.popup(folderButton, 0,
                                                                              folderButton.height)
-                                                PlasmaComponents3.ToolTip {
-                                                    text: (feedCard.modelData.folder || "").length > 0
-                                                          ? i18n("Folder: %1", feedCard.modelData.folder)
-                                                          : i18n("Not in a folder")
-                                                }
+                                                PlasmaComponents3.ToolTip { text: parent.text }
 
                                                 PlasmaComponents3.Menu {
                                                     id: folderMenu
@@ -673,28 +719,29 @@ Item {
                                             }
 
                                             PlasmaComponents3.ToolButton {
+                                                text: feedCard.editing ? i18n("Cancel editing")
+                                                                       : i18n("Edit title, address, folder")
                                                 icon.name: feedCard.editing ? "dialog-cancel" : "document-edit"
                                                 display: AbstractButton.IconOnly
                                                 onClicked: sheet.editingId = feedCard.editing
                                                                     ? 0 : feedCard.modelData.id
-                                                PlasmaComponents3.ToolTip {
-                                                    text: feedCard.editing ? i18n("Cancel editing")
-                                                                           : i18n("Edit title, address, folder")
-                                                }
+                                                PlasmaComponents3.ToolTip { text: parent.text }
                                             }
                                             PlasmaComponents3.ToolButton {
+                                                text: feedCard.modelData.enabled
+                                                      ? i18n("Pause this feed")
+                                                      : i18n("Resume this feed")
                                                 icon.name: feedCard.modelData.enabled
                                                            ? "media-playback-pause" : "media-playback-start"
                                                 display: AbstractButton.IconOnly
                                                 onClicked: sheet.setEnabled(feedCard.modelData,
                                                                             !feedCard.modelData.enabled)
-                                                PlasmaComponents3.ToolTip {
-                                                    text: feedCard.modelData.enabled
-                                                          ? i18n("Pause this feed")
-                                                          : i18n("Resume this feed")
-                                                }
+                                                PlasmaComponents3.ToolTip { text: parent.text }
                                             }
                                             PlasmaComponents3.ToolButton {
+                                                text: feedCard.confirmDelete
+                                                      ? i18n("Click again to delete this feed")
+                                                      : i18n("Delete this feed")
                                                 icon.name: feedCard.confirmDelete ? "dialog-ok-apply"
                                                                                   : "edit-delete"
                                                 display: AbstractButton.IconOnly
@@ -708,11 +755,7 @@ Item {
                                                     feedCard.confirmDelete = false
                                                     sheet.deleteFeedRequested(feedCard.modelData.id)
                                                 }
-                                                PlasmaComponents3.ToolTip {
-                                                    text: feedCard.confirmDelete
-                                                          ? i18n("Click again to delete this feed")
-                                                          : i18n("Delete this feed")
-                                                }
+                                                PlasmaComponents3.ToolTip { text: parent.text }
                                                 Timer {
                                                     id: deleteTimer
                                                     interval: 4000
@@ -733,12 +776,14 @@ Item {
                                                 id: editTitle
                                                 Layout.fillWidth: true
                                                 Layout.columnSpan: 2
+                                                Accessible.name: i18n("Title")
                                                 placeholderText: i18n("Title")
                                                 text: feedCard.modelData.title || ""
                                             }
                                             PlasmaComponents3.TextField {
                                                 id: editFolder
                                                 Layout.fillWidth: true
+                                                Accessible.name: i18n("Folder")
                                                 placeholderText: i18n("Folder")
                                                 text: feedCard.modelData.folder || ""
                                             }
@@ -746,6 +791,7 @@ Item {
                                                 id: editUrl
                                                 Layout.fillWidth: true
                                                 Layout.columnSpan: 3
+                                                Accessible.name: i18n("Feed address")
                                                 placeholderText: i18n("Feed address")
                                                 text: feedCard.modelData.url || ""
                                             }
@@ -793,6 +839,10 @@ Item {
 
                         PlasmaComponents3.TextArea {
                             id: urlsArea
+                            Accessible.name: i18n("Feed addresses, one per line")
+                            // A text area types a tab by default, which traps keyboard users here.
+                            Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
+                            Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                             Layout.fillWidth: true
                             Layout.minimumHeight: Kirigami.Units.gridUnit * 4.5
                             placeholderText: "lwn.net/headlines/rss\nhttps://arstechnica.com/feed/\nexample.substack.com"
@@ -814,6 +864,7 @@ Item {
                             PlasmaComponents3.TextField {
                                 id: listFolder
                                 Layout.fillWidth: true
+                                Accessible.name: i18n("Folder for the new feeds (optional)")
                                 placeholderText: i18n("Folder for the new feeds (optional)")
                             }
                             PlasmaComponents3.Button {
@@ -989,6 +1040,7 @@ Item {
                             Item { Layout.fillWidth: true }
                             PlasmaComponents3.ComboBox {
                                 Layout.preferredWidth: Kirigami.Units.gridUnit * 11
+                                Accessible.name: i18n("Connection")
                                 model: [i18n("Local HTTP port"), i18n("Unix socket")]
                                 currentIndex: sheet.connectionMode === "socket" ? 1 : 0
                                 onActivated: (index) => {
@@ -1011,6 +1063,7 @@ Item {
                             Item { Layout.fillWidth: true }
                             PlasmaComponents3.TextField {
                                 Layout.preferredWidth: Kirigami.Units.gridUnit * 5.5
+                                Accessible.name: i18n("Port")
                                 text: String(sheet.backendPort)
                                 horizontalAlignment: TextInput.AlignRight
                                 validator: IntValidator { bottom: 1024; top: 65535 }
@@ -1034,6 +1087,7 @@ Item {
                             }
                             PlasmaComponents3.TextField {
                                 Layout.fillWidth: true
+                                Accessible.name: i18n("Socket path")
                                 text: sheet.socketPath
                                 placeholderText: i18n("default: $XDG_RUNTIME_DIR/knews-curator/knewsd.sock")
                                 onEditingFinished: {
@@ -1109,6 +1163,49 @@ Item {
                         }
                     }
 
+                    // ------------------------------------------------------ keyboard
+                    Section {
+                        title: i18n("Keyboard")
+
+                        Repeater {
+                            model: [
+                                [i18n("Up, Down or K, J"), i18n("move in the list")],
+                                [i18n("Enter"), i18n("open the article")],
+                                [i18n("Right, Left or J, K"), i18n("next or previous article, in the reader")],
+                                [i18n("Space, Shift+Space"), i18n("scroll a page, in the reader")],
+                                [i18n("+ and -"), i18n("text size, in the reader")],
+                                [i18n("S"), i18n("star")],
+                                [i18n("M"), i18n("mark read or unread, in the list")],
+                                [i18n("B"), i18n("open in the browser")],
+                                [i18n("/ or Ctrl+F"), i18n("search")],
+                                [i18n("R or F5"), i18n("refresh")],
+                                [i18n("Shift+A"), i18n("mark everything here read")],
+                                [i18n("Ctrl+Z"), i18n("undo it, while the notice shows")],
+                                [i18n("Ctrl+N"), i18n("add a feed")],
+                                [i18n("Ctrl+,"), i18n("settings")],
+                                [i18n("Esc"), i18n("go back or close")]
+                            ]
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                Text {
+                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 9
+                                    text: modelData[0]
+                                    color: Kirigami.Theme.textColor
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData[1]
+                                    color: Kirigami.Theme.disabledTextColor
+                                    font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+                    }
+
                     // ------------------------------------------------------- updates
                     // KCM form conventions: label on the left, control on the right, descriptions in
                     // disabled colour underneath. A boolean is a Switch, not a checkbox in a row of
@@ -1127,6 +1224,7 @@ Item {
                                 font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
                             }
                             PlasmaComponents3.Switch {
+                                Accessible.name: i18n("Check for new versions")
                                 checked: sheet.updateCheckEnabled
                                 enabled: true
                                 onToggled: sheet.updateCheckToggled(checked)

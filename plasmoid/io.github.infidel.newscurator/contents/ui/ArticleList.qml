@@ -288,6 +288,45 @@ Item {
     property var feeds: []
     property var folders: []
 
+    // Row the keyboard is on, owned by the applet root.
+    property int currentRow: 0
+    // The focus ring shows after a key press and goes away on a click.
+    property bool keyboardUsed: false
+    readonly property bool searchShown: searchField.visible
+    readonly property bool searchFocused: searchField.activeFocus
+
+    function takeFocus() {
+        itemView.forceActiveFocus()
+    }
+
+    function openSearch() {
+        searchOpen = true
+        searchField.forceActiveFocus()
+    }
+
+    function closeSearch() {
+        searchOpen = false
+        searchField.text = ""
+        takeFocus()
+    }
+
+    function rowLabel(item, starred) {
+        var parts = [item.title]
+        if (item.read === 0)
+            parts.push(i18n("unread"))
+        if (starred)
+            parts.push(i18n("starred"))
+        if (item.feed_title)
+            parts.push(item.feed_title)
+        if (item.author)
+            parts.push(item.author)
+        if (item.published > 0)
+            parts.push(Api.longDate(item.published))
+        return parts.join(", ")
+    }
+
+    signal rowMoved(int index)
+    signal readToggled(int id, bool read)
     signal itemActivated(int id)
     signal starToggled(int id, bool starred)
     signal viewRequested(string view)
@@ -307,6 +346,7 @@ Item {
         Qt.callLater(function () {
             var maxY = Math.max(0, itemView.contentHeight - itemView.height)
             itemView.contentY = Math.min(target, maxY)
+            itemView.currentIndex = Math.min(listRoot.currentRow, itemView.count - 1)
         })
     }
 
@@ -414,6 +454,8 @@ Item {
                                    Kirigami.Theme.textColor.b, 0.1)
                     Text {
                         id: countLabel
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: i18np("%1 article", "%1 articles", listRoot.total)
                         anchors.centerIn: parent
                         text: listRoot.total
                         color: Kirigami.Theme.textColor
@@ -435,35 +477,32 @@ Item {
 
                 // One icon per action, in a stable order: search, mark read, refresh, add, settings.
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Search")
                     icon.name: "edit-find"
                     display: AbstractButton.IconOnly
                     enabled: listRoot.total > 0
                     implicitHeight: parent.height
-                    onClicked: {
-                        listRoot.searchOpen = !listRoot.searchOpen
-                        if (listRoot.searchOpen)
-                            searchField.forceActiveFocus()
-                    }
-                    PlasmaComponents3.ToolTip { text: i18n("Search") }
+                    onClicked: listRoot.searchShown ? listRoot.closeSearch() : listRoot.openSearch()
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Mark everything here read…")
                     icon.name: "mail-mark-read"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
                     enabled: listRoot.total > 0
                     onClicked: listRoot.markAllRequested()
-                    PlasmaComponents3.ToolTip { text: i18n("Mark everything here read…") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
                 PlasmaComponents3.ToolButton {
+                    text: listRoot.refreshRunning ? i18n("Refreshing…") : i18n("Refresh feeds")
                     icon.name: "view-refresh"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
                     enabled: listRoot.total > 0
                     onClicked: listRoot.refreshRequested()
                     visible: !listRoot.refreshRunning
-                    PlasmaComponents3.ToolTip {
-                        text: listRoot.refreshRunning ? i18n("Refreshing…") : i18n("Refresh feeds")
-                    }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
                 PlasmaComponents3.BusyIndicator {
                     implicitWidth: Math.round(Kirigami.Units.gridUnit * 0.9)
@@ -473,26 +512,29 @@ Item {
                     visible: listRoot.refreshRunning
                 }
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Add feed")
                     icon.name: "list-add"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
                     onClicked: listRoot.addFeedRequested()
-                    PlasmaComponents3.ToolTip { text: i18n("Add feed") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Open in a window")
                     visible: !listRoot.windowed
                     icon.name: "window-new"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
                     onClicked: listRoot.windowRequested()
-                    PlasmaComponents3.ToolTip { text: i18n("Open in a window") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Settings")
                     icon.name: "settings-configure"
                     display: AbstractButton.IconOnly
                     implicitHeight: parent.height
                     onClicked: listRoot.settingsRequested()
-                    PlasmaComponents3.ToolTip { text: i18n("Settings") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
             }
         }
@@ -508,7 +550,12 @@ Item {
             text: listRoot.searchText
             font.pixelSize: Math.round(Kirigami.Units.gridUnit * 0.76)
             onTextChanged: listRoot.searchChanged(text)
-            onAccepted: listRoot.searchOpen = false
+            Accessible.name: i18n("Search articles")
+            onAccepted: {
+                listRoot.searchOpen = false
+                listRoot.takeFocus()
+            }
+            Keys.onDownPressed: listRoot.takeFocus()
         }
 
         Rectangle {
@@ -590,11 +637,12 @@ Item {
                 }
 
                 PlasmaComponents3.ToolButton {
+                    text: i18n("Skip this version")
                     visible: statusStrip.hasUpdate
                     icon.name: "dialog-cancel"
                     display: AbstractButton.IconOnly
                     onClicked: listRoot.updateSkipRequested()
-                    PlasmaComponents3.ToolTip { text: i18n("Skip this version") }
+                    PlasmaComponents3.ToolTip { text: parent.text }
                 }
             }
         }
@@ -615,6 +663,92 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
                 cacheBuffer: 4000
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                activeFocusOnTab: true
+                focus: true
+                // Rows move on keys only. The built-in following would pull the list back to the
+                // current row whenever the rows are replaced.
+                keyNavigationEnabled: false
+                highlightFollowsCurrentItem: false
+                currentIndex: listRoot.currentRow
+                Accessible.role: Accessible.List
+                Accessible.name: listRoot.selectionTitle
+
+                function moveTo(index) {
+                    if (count === 0)
+                        return
+                    var row = Math.max(0, Math.min(count - 1, index))
+                    listRoot.keyboardUsed = true
+                    listRoot.rowMoved(row)
+                    currentIndex = row
+                    positionViewAtIndex(row, ListView.Contain)
+                }
+
+                Connections {
+                    target: listRoot
+                    function onCurrentRowChanged() {
+                        if (listRoot.currentRow < itemView.count) {
+                            itemView.currentIndex = listRoot.currentRow
+                            itemView.positionViewAtIndex(listRoot.currentRow, ListView.Contain)
+                        }
+                    }
+                }
+
+                Keys.onPressed: (event) => {
+                    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                        return
+                    var row = count > 0 ? listRoot.items[currentIndex] : undefined
+                    var page = Math.max(1, Math.floor(height * count / Math.max(1, contentHeight)) - 1)
+                    switch (event.key) {
+                    case Qt.Key_Down:
+                    case Qt.Key_J:
+                        // The first key only shows where the focus is.
+                        moveTo(listRoot.keyboardUsed ? currentIndex + 1 : currentIndex)
+                        break
+                    case Qt.Key_Up:
+                    case Qt.Key_K:
+                        moveTo(listRoot.keyboardUsed ? currentIndex - 1 : currentIndex)
+                        break
+                    case Qt.Key_PageDown:
+                        moveTo(currentIndex + page)
+                        break
+                    case Qt.Key_PageUp:
+                        moveTo(currentIndex - page)
+                        break
+                    case Qt.Key_Home:
+                        moveTo(0)
+                        break
+                    case Qt.Key_End:
+                        moveTo(count - 1)
+                        break
+                    case Qt.Key_Return:
+                    case Qt.Key_Enter:
+                    case Qt.Key_Space:
+                        if (!row)
+                            return
+                        listRoot.keyboardUsed = true
+                        listRoot.itemActivated(row.id)
+                        break
+                    case Qt.Key_S:
+                        if (!row)
+                            return
+                        listRoot.starToggled(row.id, currentItem.starred)
+                        break
+                    case Qt.Key_M:
+                        if (!row)
+                            return
+                        listRoot.readToggled(row.id, row.read === 1)
+                        break
+                    case Qt.Key_B:
+                        if (!row || !row.url)
+                            return
+                        Qt.openUrlExternally(row.url)
+                        break
+                    default:
+                        return
+                    }
+                    event.accepted = true
+                }
 
                 onContentYChanged: {
                     // A model reset reports offset 0 with no delegates; that is not a scroll and
@@ -646,6 +780,13 @@ Item {
                                                        : modelData.starred === 1)
                     readonly property string favicon: listRoot.feedIcon(modelData.feed_id)
 
+                    // The current row holds the focus, so a screen reader reads each row on a move.
+                    focus: ListView.isCurrentItem
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: listRoot.rowLabel(modelData, starred)
+                    Accessible.focusable: true
+                    Accessible.onPressAction: listRoot.itemActivated(modelData.id)
+
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 1
@@ -658,6 +799,9 @@ Item {
                                   ? Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
                                             Kirigami.Theme.textColor.b, 0.07)
                                   : "transparent")
+                        border.width: listRoot.keyboardUsed && itemView.activeFocus
+                                      && card.index === itemView.currentIndex ? 2 : 0
+                        border.color: Kirigami.Theme.focusColor
                     }
 
                     MouseArea {
@@ -665,7 +809,10 @@ Item {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         hoverEnabled: true
-                        onClicked: listRoot.itemActivated(card.modelData.id)
+                        onClicked: {
+                            listRoot.keyboardUsed = false
+                            listRoot.itemActivated(card.modelData.id)
+                        }
                     }
 
                     RowLayout {
@@ -818,6 +965,7 @@ Item {
                             Layout.alignment: Qt.AlignTop
                             spacing: 0
                             PlasmaComponents3.ToolButton {
+                                text: card.starred ? i18n("Remove star") : i18n("Add star")
                                 focusPolicy: Qt.NoFocus
                                 implicitWidth: Kirigami.Units.iconSizes.smallMedium
                                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
@@ -843,11 +991,10 @@ Item {
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
-                                PlasmaComponents3.ToolTip {
-                                    text: card.starred ? i18n("Remove star") : i18n("Add star")
-                                }
+                                PlasmaComponents3.ToolTip { text: parent.text }
                             }
                             PlasmaComponents3.ToolButton {
+                                text: i18n("Open in browser")
                                 icon.name: "internet-services"
                                 display: AbstractButton.IconOnly
                                 focusPolicy: Qt.NoFocus
@@ -855,7 +1002,7 @@ Item {
                                 implicitHeight: Kirigami.Units.iconSizes.smallMedium
                                 opacity: card.hovered ? 1 : 0
                                 onClicked: Qt.openUrlExternally(card.modelData.url)
-                                PlasmaComponents3.ToolTip { text: i18n("Open in browser") }
+                                PlasmaComponents3.ToolTip { text: parent.text }
                             }
                         }
                     }

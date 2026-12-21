@@ -18,6 +18,8 @@ Releases before 1.10.0 are described on the
 - Window mode. A button in the list and in the reader moves the widget from the popup to its own
   window, with the same feed and article. Closing the window, or *Move back here* in the popup,
   returns it. The window remembers its size.
+- Keyboard control of the list, the reader and the sheets. The README and *Settings → Keyboard* list the keys.
+- Names and roles for screen readers on rows, buttons, sheets and notices.
 
 ### Changed
 
